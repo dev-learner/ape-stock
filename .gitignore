@@ -35,6 +35,7 @@ handover-prompt.txt
 .env
 .env.*
 set-env.bat
+set-mig-env.bat
 
 # Logs
 *.log
