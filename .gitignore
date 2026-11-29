@@ -7,6 +7,9 @@ env/
 # dump-save files
 dump-save/
 
+# migration script files
+mig-scripts/
+
 # Python cache
 __pycache__/
 *.py[cod]
