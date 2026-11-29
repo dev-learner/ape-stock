@@ -85,9 +85,30 @@ IMPORTANT!:
 FIRST STEPS:
 1. Examine: The repository commits, directory and structure, and the code within each file.
 2. NOTE: The comment header lines in all {RAW_BASE}/scripts/ files.
-2. Confirm: Your understanding of ape-stock.
-3. Confirm: 'Where we are' in the development cycle and what we're currently working on.
-4. Any questions? Please ask.
+3. Recent work progress:
+3A) Done or largely done:
+Tool 12 foundation + sparklines + modal  
+Tool 2 dump scripts + filter buttons  
+Routes refactored into separate files  
+Base rank + pure TA rank + dual rank columns  
+Recovery screen  
+Company descriptions table
+3B) Outstanding to-do list:
+Company profile modal (full data + metric explanations)  
+Pure Fundamentals rank fully wired and trusted  
+Grok-It! templates  
+X API + Grok opinion  
+News / RNS integration  
+Packaging / easy distribution  
+CSS tidy-up (parked)  
+Full historical fundamentals (optional)
+3C) Planned next modification:
+Wire the pure Fundamentals rank fully into Tool 6 (and optionally Tool 4) so the new Growth weights are live, then move on to the company profile modal or Tool 12.
+3D) What we just worked on and why:
+We fixed and completed the pure Fundamentals ranking, added named style presets (Growth etc.) in Settings, and added graceful handling when scores are stale.
+Reason: so Tool 6’s Fundamentals mode actually ranks quality correctly and the user can switch investment goals without editing code.
+4. Confirm: Your understanding of ape-stock.
+5. Any questions? Please ask.
 
 """
     print(prompt)
