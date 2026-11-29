@@ -22,7 +22,7 @@ def write_snapshot(q):
         INSERT OR REPLACE INTO snapshots_5min
         (symbol, ts, price, change_pct, volume, avg_volume)
         VALUES (?, ?, ?, ?, ?, ?)
-    """, (q["symbol"], ts, q["price"], q["change_pct"], q["volume"], q["avg_volume"]))
+    """, (q["symbol"], ts, q["price"], q["change_pct"], q["volume"], q.get("avg_volume")))
     conn.commit()
     conn.close()
 
@@ -155,19 +155,18 @@ def background_updater():
                     cur = conn.cursor()
                     cur.execute("""
                         INSERT INTO index_quotes
-                            (symbol, price, change, change_pct, volume, avg_volume, name, last_update)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            (symbol, price, change, change_pct, volume, name, last_update)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(symbol) DO UPDATE SET
                             price = excluded.price,
                             change = excluded.change,
                             change_pct = excluded.change_pct,
                             volume = excluded.volume,
-                            avg_volume = COALESCE(excluded.avg_volume, index_quotes.avg_volume),
                             name = excluded.name,
                             last_update = excluded.last_update
                     """, (
                         q["symbol"], q["price"], q["change"], q["change_pct"],
-                        q["volume"], q["avg_volume"], q["name"],
+                        q["volume"], q["name"],
                         datetime.now(timezone.utc).isoformat()
                     ))
                     conn.commit()
@@ -257,4 +256,3 @@ def update_external_prices():
     conn.commit()
     conn.close()
     print("External prices updated")
-

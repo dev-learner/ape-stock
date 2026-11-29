@@ -1,7 +1,8 @@
 # scripts/update_ta_ranks.py
 # NAME: Update TA Ranks
-# DESC: Calculates pure technical rank (1-351) and stores ta_score / ta_rank.
-# DETAIL: 3m 25%, 6m 20%, vs 50MA 20%, vs 200MA 15%, dist 52w 10%, vol 20d 10%. Safe to re-run.
+# DESC: Calculates pure technical rank (1 = best) and stores ta_score / ta_rank.
+# DETAIL: 3m 25%, 6m 20%, vs 50MA 20%, vs 200MA 15%, dist 52w 10%, vol 20d 10%.
+#         Reads from technicals table. Safe to re-run.
 # ALLOW_DELETE: 0
 # RUN: Tool2
 # CATEGORY: scores
@@ -25,17 +26,10 @@ def main():
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
 
-    # Ensure columns exist
-    for col, typ in [("ta_score", "REAL"), ("ta_rank", "INTEGER")]:
-        try:
-            cur.execute(f"ALTER TABLE stock_scores ADD COLUMN {col} {typ}")
-        except sqlite3.OperationalError:
-            pass
-
     cur.execute("""
         SELECT symbol, ret_3m, ret_6m, pct_from_50ma, pct_from_200ma,
                dist_52w_high, vol_20d
-        FROM index_quotes
+        FROM technicals
         WHERE symbol IS NOT NULL
     """)
     rows = cur.fetchall()
@@ -63,7 +57,7 @@ def main():
         "pct_50": percentile_rank(metrics["pct_50"], True),
         "pct_200": percentile_rank(metrics["pct_200"], True),
         "dist": percentile_rank(metrics["dist"], False),
-        "vol": percentile_rank(metrics["vol"], False)   # lower vol better for this version
+        "vol": percentile_rank(metrics["vol"], False)
     }
 
     def s(item, key):

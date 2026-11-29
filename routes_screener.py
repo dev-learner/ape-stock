@@ -3,6 +3,7 @@
 # Modes: base, ta, full, optimal (default).
 # Always returns base_rank; "rank" field holds the active screener rank.
 # Gracefully reports when scores are stale.
+# v2 schema: sector from fundamentals, TA fields from technicals.
 
 from flask import Blueprint, request, jsonify
 from db import get_db, get_setting
@@ -17,14 +18,16 @@ def screener():
 
     if mode == "base":
         cur.execute("""
-            SELECT q.symbol, q.name, q.sector, q.price, q.change_pct,
-                   q.ret_3m, q.ret_6m, q.dist_52w_high,
-                   q.above_50ma, q.pct_from_50ma,
-                   q.above_200ma, q.pct_from_200ma,
-                   q.vol_20d, q.sector_rel_1d, q.sector_rel_5d,
-                   q.market_cap, q.avg_volume,
+            SELECT q.symbol, q.name, f.sector, q.price, q.change_pct,
+                   t.ret_3m, t.ret_6m, t.dist_52w_high,
+                   t.above_50ma, t.pct_from_50ma,
+                   t.above_200ma, t.pct_from_200ma,
+                   t.vol_20d, t.sector_rel_1d, t.sector_rel_5d,
+                   t.market_cap, t.avg_volume,
                    s.base_rank, s.base_rank AS rank
             FROM index_quotes q
+            LEFT JOIN fundamentals f ON f.symbol = q.symbol
+            LEFT JOIN technicals t ON t.symbol = q.symbol
             LEFT JOIN stock_scores s ON s.symbol = q.symbol
                 AND s.score_date = (SELECT MAX(score_date) FROM stock_scores)
             WHERE q.symbol IS NOT NULL
@@ -42,14 +45,16 @@ def screener():
 
     if mode == "ta":
         cur.execute("""
-            SELECT q.symbol, q.name, q.sector, q.price, q.change_pct,
-                   q.ret_3m, q.ret_6m, q.dist_52w_high,
-                   q.above_50ma, q.pct_from_50ma,
-                   q.above_200ma, q.pct_from_200ma,
-                   q.vol_20d, q.sector_rel_1d, q.sector_rel_5d,
-                   q.market_cap, q.avg_volume,
+            SELECT q.symbol, q.name, f.sector, q.price, q.change_pct,
+                   t.ret_3m, t.ret_6m, t.dist_52w_high,
+                   t.above_50ma, t.pct_from_50ma,
+                   t.above_200ma, t.pct_from_200ma,
+                   t.vol_20d, t.sector_rel_1d, t.sector_rel_5d,
+                   t.market_cap, t.avg_volume,
                    s.base_rank, s.ta_rank AS rank
             FROM index_quotes q
+            LEFT JOIN fundamentals f ON f.symbol = q.symbol
+            LEFT JOIN technicals t ON t.symbol = q.symbol
             LEFT JOIN stock_scores s ON s.symbol = q.symbol
                 AND s.score_date = (SELECT MAX(score_date) FROM stock_scores)
             WHERE q.symbol IS NOT NULL
@@ -65,7 +70,7 @@ def screener():
             "message": "Scores are being refreshed" if scores_stale else None
         })
 
-    # --- existing full / optimal logic ---
+    # --- full / optimal logic ---
     use_valuation = get_setting("use_valuation", "0") == "1"
     try:
         pe_min = float(get_setting("pe_min", "5"))
@@ -98,15 +103,17 @@ def screener():
 
     if mode == "full" and rank_date:
         cur.execute("""
-            SELECT q.symbol, q.name, q.sector, q.price, q.change_pct,
-                   q.ret_3m, q.ret_6m, q.dist_52w_high,
-                   q.above_50ma, q.pct_from_50ma,
-                   q.above_200ma, q.pct_from_200ma,
-                   q.vol_20d, q.sector_rel_1d, q.sector_rel_5d,
-                   q.market_cap, q.avg_volume,
+            SELECT q.symbol, q.name, f.sector, q.price, q.change_pct,
+                   t.ret_3m, t.ret_6m, t.dist_52w_high,
+                   t.above_50ma, t.pct_from_50ma,
+                   t.above_200ma, t.pct_from_200ma,
+                   t.vol_20d, t.sector_rel_1d, t.sector_rel_5d,
+                   t.market_cap, t.avg_volume,
                    s.base_rank, r.rank
             FROM daily_ranks r
             LEFT JOIN index_quotes q ON q.symbol = r.symbol
+            LEFT JOIN fundamentals f ON f.symbol = r.symbol
+            LEFT JOIN technicals t ON t.symbol = r.symbol
             LEFT JOIN stock_scores s ON s.symbol = r.symbol
                 AND s.score_date = (SELECT MAX(score_date) FROM stock_scores)
             WHERE r.date = ?
@@ -114,48 +121,50 @@ def screener():
         """, (rank_date,))
     elif rank_date:
         sql = f"""
-            SELECT q.symbol, q.name, q.sector, q.price, q.change_pct,
-                   q.ret_3m, q.ret_6m, q.dist_52w_high,
-                   q.above_50ma, q.pct_from_50ma,
-                   q.above_200ma, q.pct_from_200ma,
-                   q.vol_20d, q.sector_rel_1d, q.sector_rel_5d,
-                   q.market_cap, q.avg_volume,
+            SELECT q.symbol, q.name, f.sector, q.price, q.change_pct,
+                   t.ret_3m, t.ret_6m, t.dist_52w_high,
+                   t.above_50ma, t.pct_from_50ma,
+                   t.above_200ma, t.pct_from_200ma,
+                   t.vol_20d, t.sector_rel_1d, t.sector_rel_5d,
+                   t.market_cap, t.avg_volume,
                    s.base_rank, r.rank
             FROM index_quotes q
-            LEFT JOIN daily_ranks r ON r.symbol = q.symbol AND r.date = ?
             LEFT JOIN fundamentals f ON f.symbol = q.symbol
+            LEFT JOIN technicals t ON t.symbol = q.symbol
+            LEFT JOIN daily_ranks r ON r.symbol = q.symbol AND r.date = ?
             LEFT JOIN stock_scores s ON s.symbol = q.symbol
                 AND s.score_date = (SELECT MAX(score_date) FROM stock_scores)
-            WHERE q.above_50ma = 1
-              AND q.above_200ma = 1
-              AND (q.ret_3m IS NULL OR q.ret_3m > -15)
-              AND (q.market_cap IS NULL OR q.market_cap > 2000000000)
+            WHERE t.above_50ma = 1
+              AND t.above_200ma = 1
+              AND (t.ret_3m IS NULL OR t.ret_3m > -15)
+              AND (t.market_cap IS NULL OR t.market_cap > 2000000000)
               AND q.price IS NOT NULL
               {valuation_sql}
-            ORDER BY r.rank ASC NULLS LAST, q.ret_3m DESC
+            ORDER BY r.rank ASC NULLS LAST, t.ret_3m DESC
             LIMIT 100
         """
         cur.execute(sql, [rank_date] + valuation_params)
     else:
         sql = f"""
-            SELECT q.symbol, q.name, q.sector, q.price, q.change_pct,
-                   q.ret_3m, q.ret_6m, q.dist_52w_high,
-                   q.above_50ma, q.pct_from_50ma,
-                   q.above_200ma, q.pct_from_200ma,
-                   q.vol_20d, q.sector_rel_1d, q.sector_rel_5d,
-                   q.market_cap, q.avg_volume,
+            SELECT q.symbol, q.name, f.sector, q.price, q.change_pct,
+                   t.ret_3m, t.ret_6m, t.dist_52w_high,
+                   t.above_50ma, t.pct_from_50ma,
+                   t.above_200ma, t.pct_from_200ma,
+                   t.vol_20d, t.sector_rel_1d, t.sector_rel_5d,
+                   t.market_cap, t.avg_volume,
                    s.base_rank, NULL AS rank
             FROM index_quotes q
             LEFT JOIN fundamentals f ON f.symbol = q.symbol
+            LEFT JOIN technicals t ON t.symbol = q.symbol
             LEFT JOIN stock_scores s ON s.symbol = q.symbol
                 AND s.score_date = (SELECT MAX(score_date) FROM stock_scores)
-            WHERE q.above_50ma = 1
-              AND q.above_200ma = 1
-              AND (q.ret_3m IS NULL OR q.ret_3m > -15)
-              AND (q.market_cap IS NULL OR q.market_cap > 2000000000)
+            WHERE t.above_50ma = 1
+              AND t.above_200ma = 1
+              AND (t.ret_3m IS NULL OR t.ret_3m > -15)
+              AND (t.market_cap IS NULL OR t.market_cap > 2000000000)
               AND q.price IS NOT NULL
               {valuation_sql}
-            ORDER BY q.ret_3m DESC
+            ORDER BY t.ret_3m DESC
             LIMIT 100
         """
         cur.execute(sql, valuation_params)

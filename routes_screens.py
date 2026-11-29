@@ -2,6 +2,7 @@
 # Tool 12 — Screeners
 # - /screens/composite  → full universe ordered by composite_score + 1-year prices
 # - /screens/recovery   → Recovery Screen (used by Tool 4 & Tool 6)
+# v2 schema: sector from fundamentals, TA fields from technicals.
 
 from datetime import datetime, timedelta
 from collections import defaultdict
@@ -13,7 +14,7 @@ bp = Blueprint("screens", __name__)
 @bp.route("/screens/composite")
 def composite_screen():
     """Return symbols ordered by latest composite_score (best first).
-    Respects Limit Lists. Includes component scores, TA metrics (from index_quotes),
+    Respects Limit Lists. Includes component scores, TA metrics (from technicals),
     fundamentals and 1-year prices.
     """
     conn = get_db()
@@ -33,22 +34,22 @@ def composite_screen():
         SELECT
             s.symbol,
             q.name,
-            q.sector,
+            f.sector,
             q.price,
             q.change_pct,
             s.base_score,
             s.ta_score,
-            s.fund_score,
+            s.fund_score_growth,
             s.persistence_score,
             s.recovery_score,
             s.composite_score,
             s.composite_rank,
-            q.ret_3m,
-            q.ret_6m,
-            q.pct_from_50ma,
-            q.pct_from_200ma,
-            q.dist_52w_high,
-            q.vol_20d,
+            t.ret_3m,
+            t.ret_6m,
+            t.pct_from_50ma,
+            t.pct_from_200ma,
+            t.dist_52w_high,
+            t.vol_20d,
             f.pe_trailing,
             f.pe_forward,
             f.price_to_book,
@@ -60,6 +61,7 @@ def composite_screen():
         FROM stock_scores s
         LEFT JOIN index_quotes q ON q.symbol = s.symbol
         LEFT JOIN fundamentals f ON f.symbol = s.symbol
+        LEFT JOIN technicals t ON t.symbol = s.symbol
         LEFT JOIN company_descriptions cd ON cd.symbol = s.symbol
         WHERE s.score_date = (SELECT MAX(score_date) FROM stock_scores)
           AND s.composite_rank IS NOT NULL
@@ -146,7 +148,11 @@ def recovery_screen():
     for r in cur.fetchall():
         by_sym[r["symbol"]].append((r["date"], float(r["close"])))
 
-    cur.execute("SELECT symbol, market_cap, name FROM index_quotes")
+    cur.execute("""
+        SELECT q.symbol, t.market_cap, q.name
+        FROM index_quotes q
+        LEFT JOIN technicals t ON t.symbol = q.symbol
+    """)
     meta = {r["symbol"]: {"mcap": r["market_cap"], "name": r["name"]} for r in cur.fetchall()}
 
     cur.execute("SELECT MAX(date) FROM daily_ranks")

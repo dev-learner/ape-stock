@@ -1,9 +1,11 @@
 // static/js/tool6.js
 // Tool 6 — Fundamentals
-// Dual rank columns. Graceful stale-score message.
+// Dual rank columns. Style selector for pure fundamentals ranks.
+// Graceful stale-score message.
 
 window.Tool6 = {
     mode: "base",
+    style: "growth",
 
     async show() {
         const container = document.getElementById("results");
@@ -31,17 +33,20 @@ window.Tool6 = {
     },
 
     async showFund() {
-        const res = await fetch("/fundamentals?mode=fund");
+        const res = await fetch(`/fundamentals?mode=fund&style=${this.style}`);
         const data = await res.json();
         if (data.scores_stale) return this.showStaleMessage();
 
-        let settings = {};
-        try {
-            const sRes = await fetch("/settings/get");
-            settings = await sRes.json();
-        } catch (e) {}
+        const styleLabel = this.style.charAt(0).toUpperCase() + this.style.slice(1);
+        const criteriaMap = {
+            growth:   "Rev Growth 30% + Op Margin 25% + ROE 20% + PE 15% + P/B 5% + Div 5%",
+            balanced: "Rev Growth 15% + Op Margin 20% + ROE 25% + PE 15% + P/B 15% + Div 10%",
+            income:   "Rev Growth 10% + Op Margin 15% + ROE 20% + PE 15% + P/B 10% + Div 30%",
+            quality:  "Rev Growth 15% + Op Margin 25% + ROE 30% + PE 15% + P/B 10% + Div 5%"
+        };
+        const criteria = criteriaMap[this.style] || criteriaMap.growth;
 
-        this.render(data.rows || [], "ROE 25% + Op Margin 20% + Rev Growth 15% + PE 15% + P/B 15% + Div Yield 10%");
+        this.render(data.rows || [], `${styleLabel}: ${criteria}`);
     },
 
     async showRecovery() {
@@ -87,6 +92,15 @@ window.Tool6 = {
         const container = document.getElementById("results");
         const title = `Fundamentals (${rows.length}) — <span style="font-size:0.75em; color:#aaa;">Selected on: ${criteria}</span>`;
 
+        const styleSelect = this.mode === "fund" ? `
+            <select id="style-select" class="mini-btn">
+                <option value="growth" ${this.style === "growth" ? "selected" : ""}>Growth</option>
+                <option value="balanced" ${this.style === "balanced" ? "selected" : ""}>Balanced</option>
+                <option value="income" ${this.style === "income" ? "selected" : ""}>Income</option>
+                <option value="quality" ${this.style === "quality" ? "selected" : ""}>Quality</option>
+            </select>
+        ` : "";
+
         container.innerHTML = `
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; gap:8px;">
                 <h2 style="margin:0;">${title}</h2>
@@ -96,6 +110,7 @@ window.Tool6 = {
                         <option value="fund" ${this.mode === "fund" ? "selected" : ""}>Fundamentals</option>
                         <option value="recovery" ${this.mode === "recovery" ? "selected" : ""}>Recovery</option>
                     </select>
+                    ${styleSelect}
                     <button id="add-to-tracker" class="mini-btn" style="background:#1e5c3a;">Track!</button>
                 </div>
             </div>
@@ -117,7 +132,6 @@ window.Tool6 = {
                         <th data-key="roe">ROE</th>
                         <th data-key="profit_margin">Profit Margin</th>
                         <th data-key="revenue_growth">Rev Growth</th>
-                        <th data-key="beta">Beta</th>
                         <th data-key="current_ratio">Current Ratio</th>
                         <th></th>
                     </tr>
@@ -140,10 +154,9 @@ window.Tool6 = {
                             <td>${r.roe != null ? (r.roe * 100).toFixed(1) + "%" : ""}</td>
                             <td>${r.profit_margin != null ? (r.profit_margin * 100).toFixed(1) + "%" : ""}</td>
                             <td>${r.revenue_growth != null ? (r.revenue_growth * 100).toFixed(1) + "%" : ""}</td>
-                            <td>${r.beta != null ? r.beta.toFixed(2) : ""}</td>
                             <td>${r.current_ratio != null ? r.current_ratio.toFixed(2) : ""}</td>
                             <td><input type="checkbox" data-symbol="${r.symbol}"></td>
-                        </tr>`).join("") || `<tr><td colspan="18" style="text-align:center; color:#666;">No data.</td></tr>`}
+                        </tr>`).join("") || `<tr><td colspan="17" style="text-align:center; color:#666;">No data.</td></tr>`}
                 </tbody>
             </table>
         `;
@@ -155,6 +168,11 @@ window.Tool6 = {
     bindControls(rows) {
         document.getElementById("mode-select")?.addEventListener("change", (e) => {
             this.mode = e.target.value;
+            this.show();
+        });
+
+        document.getElementById("style-select")?.addEventListener("change", (e) => {
+            this.style = e.target.value;
             this.show();
         });
 

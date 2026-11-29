@@ -1,27 +1,20 @@
 # scripts/update_base_ranks.py
 # NAME: Update Base Ranks
-# DESC: Calculates the balanced base score and global rank (1-351) for every symbol.
-# DETAIL: Momentum/Trend 40%, Quality 30%, Valuation 20%, Liquidity & Risk 10%. Writes base_score and base_rank to stock_scores for today's date. Safe to re-run. Does not touch daily_ranks.
+# DESC: Calculates the balanced base score and global rank (1 = best).
+# DETAIL: Momentum/Trend 40%, Quality 30%, Valuation 20%, Liquidity & Risk 10%.
+#         Reads TA fields from technicals, price from index_quotes, fundamentals from fundamentals.
+#         Writes base_score and base_rank. Safe to re-run.
 # ALLOW_DELETE: 0
 # RUN: Tool2
 # CATEGORY: scores
 
-"""
-Update Base Ranks
------------------
-Produces the single balanced global ranking used as the default order
-in Tool 4 and Tool 6.
-"""
-
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from collections import defaultdict
 
 DB_PATH = Path(__file__).parent.parent / "ape_stock.db"
 
 def percentile_rank(values, higher_is_better=True):
-    """Return dict of value -> 0-100 percentile rank."""
     clean = [v for v in values if v is not None]
     if not clean:
         return {}
@@ -29,7 +22,6 @@ def percentile_rank(values, higher_is_better=True):
     n = len(sorted_vals)
     ranks = {}
     for i, v in enumerate(sorted_vals):
-        # average rank for ties
         ranks[v] = ranks.get(v, 100.0 * (n - i) / n)
     return ranks
 
@@ -38,32 +30,16 @@ def main():
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
 
-    # Ensure table
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS stock_scores (
-            symbol TEXT,
-            score_date TEXT,
-            recovery_score REAL,
-            persistence_score REAL,
-            fundamentals_score REAL,
-            composite_score REAL,
-            base_score REAL,
-            base_rank INTEGER,
-            PRIMARY KEY (symbol, score_date)
-        )
-    """)
-
-    # Pull required fields
     cur.execute("""
         SELECT
             q.symbol,
-            q.ret_3m,
-            q.ret_6m,
-            q.pct_from_50ma,
-            q.pct_from_200ma,
-            q.dist_52w_high,
-            q.market_cap,
-            q.avg_volume,
+            t.ret_3m,
+            t.ret_6m,
+            t.pct_from_50ma,
+            t.pct_from_200ma,
+            t.dist_52w_high,
+            t.market_cap,
+            t.avg_volume,
             q.price,
             f.roe,
             f.operating_margin,
@@ -71,6 +47,7 @@ def main():
             f.pe_trailing,
             f.price_to_book
         FROM index_quotes q
+        LEFT JOIN technicals t ON t.symbol = q.symbol
         LEFT JOIN fundamentals f ON f.symbol = q.symbol
         WHERE q.symbol IS NOT NULL
     """)
@@ -80,26 +57,17 @@ def main():
         conn.close()
         return
 
-    # Collect metric lists
     metrics = {
-        "ret_3m": [],
-        "ret_6m": [],
-        "pct_50": [],
-        "pct_200": [],
-        "roe": [],
-        "op_margin": [],
-        "rev_growth": [],
-        "pe": [],
-        "pb": [],
-        "adv": [],          # average daily value
-        "dist_high": []
+        "ret_3m": [], "ret_6m": [], "pct_50": [], "pct_200": [],
+        "roe": [], "op_margin": [], "rev_growth": [],
+        "pe": [], "pb": [], "adv": [], "dist_high": []
     }
 
     data = []
     for r in rows:
         adv = None
         if r["price"] and r["avg_volume"]:
-            adv = (r["price"] / 100.0) * r["avg_volume"]   # pence → pounds
+            adv = (r["price"] / 100.0) * r["avg_volume"]
 
         item = {
             "symbol": r["symbol"],
@@ -120,7 +88,6 @@ def main():
             if item[k] is not None:
                 metrics[k].append(item[k])
 
-    # Percentile ranks
     pr = {
         "ret_3m": percentile_rank(metrics["ret_3m"], True),
         "ret_6m": percentile_rank(metrics["ret_6m"], True),
@@ -129,10 +96,10 @@ def main():
         "roe": percentile_rank(metrics["roe"], True),
         "op_margin": percentile_rank(metrics["op_margin"], True),
         "rev_growth": percentile_rank(metrics["rev_growth"], True),
-        "pe": percentile_rank(metrics["pe"], False),          # lower PE better (simple)
+        "pe": percentile_rank(metrics["pe"], False),
         "pb": percentile_rank(metrics["pb"], False),
         "adv": percentile_rank(metrics["adv"], True),
-        "dist_high": percentile_rank(metrics["dist_high"], False)  # closer to high better
+        "dist_high": percentile_rank(metrics["dist_high"], False)
     }
 
     def score_of(item, key):
@@ -153,11 +120,9 @@ def main():
         base = (mom * 0.40) + (qual * 0.30) + (val * 0.20) + (liq * 0.10)
         scored.append((item["symbol"], round(base, 2)))
 
-    # Rank
     scored.sort(key=lambda x: -x[1])
     rank_map = {sym: i for i, (sym, _) in enumerate(scored, 1)}
 
-    # Write
     for sym, base in scored:
         cur.execute("""
             INSERT INTO stock_scores (symbol, score_date, base_score, base_rank)

@@ -81,6 +81,14 @@ def search():
 
     conn.close()
 
+    # After building the external list, try to fill prices
+    from data import fetch_quote
+    for r in external:
+        if r.get("price") is None:
+            q = fetch_quote(r["symbol"])
+            if q and q.get("price") is not None:
+                r["price"] = q["price"]
+
     # Merge, FTSE first, then external, dedupe by symbol
     seen = set()
     results = []

@@ -15,31 +15,18 @@ def get_db():
     return conn
 
 def init_db():
-    """Create all tables and ensure index_quotes has the full expected schema.
+    """Create all tables for the v2 schema.
     Safe to run on both fresh and existing databases.
     """
     conn = get_db()
     cur = conn.cursor()
 
-    # --- Base tables (CREATE IF NOT EXISTS) ---
+    # --- Unchanged supporting tables ---
     cur.execute("""
         CREATE TABLE IF NOT EXISTS index_constituents (
             index_key TEXT,
             symbol TEXT,
             PRIMARY KEY (index_key, symbol)
-        )
-    """)
-
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS index_quotes (
-            symbol TEXT PRIMARY KEY,
-            price REAL,
-            change REAL,
-            change_pct REAL,
-            volume INTEGER,
-            avg_volume INTEGER,
-            name TEXT,
-            last_update TEXT
         )
     """)
 
@@ -67,22 +54,12 @@ def init_db():
     """)
 
     cur.execute("""
-        CREATE TABLE IF NOT EXISTS daily_closes (
-            symbol TEXT,
-            date TEXT,
-            close REAL,
-            PRIMARY KEY (symbol, date)
-        )
-    """)
-
-    cur.execute("""
         CREATE TABLE IF NOT EXISTS ftse_state (
             id INTEGER PRIMARY KEY CHECK (id = 1),
             previous_close REAL,
             previous_was_up INTEGER
         )
     """)
-
     cur.execute("INSERT OR IGNORE INTO ftse_state (id) VALUES (1)")
 
     cur.execute("""
@@ -92,7 +69,6 @@ def init_db():
             updated TEXT
         )
     """)
-
     cur.execute("INSERT OR IGNORE INTO constituents_meta (id) VALUES (1)")
 
     cur.execute("""
@@ -144,10 +120,7 @@ def init_db():
             value TEXT
         )
     """)
-
     cur.execute("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('tracker_close_target', '3')")
-
-    # Clear any leftover Tool 2 pause flag on startup
     cur.execute("""
         INSERT INTO app_settings (key, value) VALUES ('background_paused', '0')
         ON CONFLICT(key) DO UPDATE SET value = '0'
@@ -164,36 +137,6 @@ def init_db():
         )
     """)
 
-    # Dedicated fundamentals table (one row per symbol)
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS fundamentals (
-            symbol TEXT PRIMARY KEY,
-            sector TEXT,
-            industry TEXT,
-            market_cap INTEGER,
-            avg_volume INTEGER,
-            pe_trailing REAL,
-            pe_forward REAL,
-            dividend_yield REAL,
-            shares_outstanding INTEGER,
-            fifty_two_week_high REAL,
-            fifty_two_week_low REAL,
-            beta REAL,
-            book_value REAL,
-            price_to_book REAL,
-            roe REAL,
-            profit_margin REAL,
-            operating_margin REAL,
-            revenue_growth REAL,
-            free_cashflow REAL,
-            current_ratio REAL,
-            ex_dividend_date TEXT,
-            earnings_date TEXT,
-            updated TEXT
-        )
-    """)
-    
-    # Portfolio
     cur.execute("""
         CREATE TABLE IF NOT EXISTS portfolio_transactions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -223,35 +166,6 @@ def init_db():
     """)
 
     cur.execute("""
-        CREATE TABLE IF NOT EXISTS fundamentals_history (
-            symbol TEXT NOT NULL,
-            date TEXT NOT NULL,
-            sector TEXT,
-            industry TEXT,
-            market_cap INTEGER,
-            avg_volume INTEGER,
-            pe_trailing REAL,
-            pe_forward REAL,
-            dividend_yield REAL,
-            shares_outstanding INTEGER,
-            fifty_two_week_high REAL,
-            fifty_two_week_low REAL,
-            beta REAL,
-            book_value REAL,
-            price_to_book REAL,
-            roe REAL,
-            profit_margin REAL,
-            operating_margin REAL,
-            revenue_growth REAL,
-            free_cashflow REAL,
-            current_ratio REAL,
-            ex_dividend_date TEXT,
-            earnings_date TEXT,
-            PRIMARY KEY (symbol, date)
-        )
-    """)
-
-    cur.execute("""
         CREATE TABLE IF NOT EXISTS bugettes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             description TEXT NOT NULL,
@@ -270,34 +184,123 @@ def init_db():
             price REAL,
             updated TEXT
         )
-    """)    
+    """)
 
-    # Safe migration for databases created before the price column existed
-    cur.execute("PRAGMA table_info(external_constituents)")
-    cols = [row[1] for row in cur.fetchall()]
-    if "price" not in cols:
-        cur.execute("ALTER TABLE external_constituents ADD COLUMN price REAL")
+    # --- New v2 core tables ---
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS index_quotes (
+            symbol TEXT PRIMARY KEY,
+            name TEXT,
+            price REAL,
+            change REAL,
+            change_pct REAL,
+            volume INTEGER,
+            last_update TEXT
+        )
+    """)
 
-    # --- Ensure full index_quotes schema (fresh + existing DBs) ---
-    index_quotes_columns = [
-        ("sector", "TEXT"),
-        ("market_cap", "INTEGER"),
-        ("ret_3m", "REAL"),
-        ("ret_6m", "REAL"),
-        ("dist_52w_high", "REAL"),
-        ("above_50ma", "INTEGER"),
-        ("pct_from_50ma", "REAL"),
-        ("above_200ma", "INTEGER"),
-        ("pct_from_200ma", "REAL"),
-        ("vol_20d", "REAL"),
-        ("sector_rel_1d", "REAL"),
-        ("sector_rel_5d", "REAL"),
-    ]
-    for col, typ in index_quotes_columns:
-        try:
-            cur.execute(f"ALTER TABLE index_quotes ADD COLUMN {col} {typ}")
-        except sqlite3.OperationalError:
-            pass
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS daily_closes (
+            symbol TEXT,
+            date TEXT,
+            open REAL,
+            high REAL,
+            low REAL,
+            close REAL,
+            volume INTEGER,
+            PRIMARY KEY (symbol, date)
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS fundamentals (
+            symbol TEXT PRIMARY KEY,
+            sector TEXT,
+            industry TEXT,
+            pe_trailing REAL,
+            pe_forward REAL,
+            dividend_yield REAL,
+            shares_outstanding INTEGER,
+            book_value REAL,
+            price_to_book REAL,
+            roe REAL,
+            profit_margin REAL,
+            operating_margin REAL,
+            revenue_growth REAL,
+            free_cashflow REAL,
+            current_ratio REAL,
+            ex_dividend_date TEXT,
+            earnings_date TEXT,
+            updated TEXT
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS fundamentals_history (
+            symbol TEXT NOT NULL,
+            date TEXT NOT NULL,
+            sector TEXT,
+            industry TEXT,
+            pe_trailing REAL,
+            pe_forward REAL,
+            dividend_yield REAL,
+            shares_outstanding INTEGER,
+            book_value REAL,
+            price_to_book REAL,
+            roe REAL,
+            profit_margin REAL,
+            operating_margin REAL,
+            revenue_growth REAL,
+            free_cashflow REAL,
+            current_ratio REAL,
+            ex_dividend_date TEXT,
+            earnings_date TEXT,
+            PRIMARY KEY (symbol, date)
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS technicals (
+            symbol TEXT PRIMARY KEY,
+            ret_3m REAL,
+            ret_6m REAL,
+            dist_52w_high REAL,
+            above_50ma INTEGER,
+            pct_from_50ma REAL,
+            above_200ma INTEGER,
+            pct_from_200ma REAL,
+            vol_20d REAL,
+            sector_rel_1d REAL,
+            sector_rel_5d REAL,
+            market_cap INTEGER,
+            avg_volume INTEGER,
+            beta REAL,
+            updated TEXT
+        )
+    """)
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS stock_scores (
+            symbol TEXT,
+            score_date TEXT,
+            base_score REAL,
+            base_rank INTEGER,
+            ta_score REAL,
+            ta_rank INTEGER,
+            fund_score_growth REAL,
+            fund_rank_growth INTEGER,
+            fund_score_balanced REAL,
+            fund_rank_balanced INTEGER,
+            fund_score_income REAL,
+            fund_rank_income INTEGER,
+            fund_score_quality REAL,
+            fund_rank_quality INTEGER,
+            persistence_score REAL,
+            recovery_score REAL,
+            composite_score REAL,
+            PRIMARY KEY (symbol, score_date)
+        )
+    """)
 
     conn.commit()
     conn.close()
