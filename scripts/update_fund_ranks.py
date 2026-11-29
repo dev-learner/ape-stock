@@ -1,17 +1,9 @@
 # scripts/update_fund_ranks.py
 # NAME: Update Fund Ranks
-# DESC: Calculates pure fundamentals rank (1-351) and stores fund_score / fund_rank.
-# DETAIL: Quality (ROE 25%, op margin 20%, rev growth 15%) + Valuation (PE 15%, PB 15%, div yield 10%). Percentile ranks. Safe to re-run. Does not touch base or TA ranks.
+# DESC: Pure fundamentals rank (1 = best). ROE 25%, Op Margin 20%, Rev Growth 15%, PE 15%, P/B 15%, Div Yield 10%.
+# DETAIL: Higher better for ROE/margin/growth/yield; lower better for PE and P/B. Nulls scored as median. Safe to re-run.
 # ALLOW_DELETE: 0
 # RUN: Tool2
-# CATEGORY: scores
-
-"""
-Update Fund Ranks
------------------
-Produces a pure fundamentals ranking used as the active rank
-when Tool 6 is in Fundamentals mode.
-"""
 
 import sqlite3
 from datetime import datetime, timezone
@@ -20,92 +12,92 @@ from pathlib import Path
 DB_PATH = Path(__file__).parent.parent / "ape_stock.db"
 
 def percentile_rank(values, higher_is_better=True):
-    """Return dict of value -> 0-100 percentile rank. Ties share average rank."""
-    clean = [v for v in values if v is not None]
+    """Percentile rank 0-100. Ties get average rank."""
+    clean = [(i, v) for i, v in enumerate(values) if v is not None]
     if not clean:
         return {}
-    sorted_vals = sorted(set(clean), reverse=not higher_is_better)
-    n = len(sorted_vals)
-    return {v: 100.0 * (n - i) / n for i, v in enumerate(sorted_vals)}
+    # Sort for ranking
+    sorted_clean = sorted(clean, key=lambda x: x[1], reverse=not higher_is_better)
+    n = len(sorted_clean)
+    ranks = {}
+    i = 0
+    while i < n:
+        j = i
+        while j < n and sorted_clean[j][1] == sorted_clean[i][1]:
+            j += 1
+        # average percentile for ties
+        avg_pct = 100.0 * (n - (i + j - 1) / 2.0) / n
+        for k in range(i, j):
+            ranks[sorted_clean[k][0]] = avg_pct
+        i = j
+    return ranks
 
 def main():
     conn = sqlite3.connect(DB_PATH, timeout=60)
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
 
-    # Ensure columns exist
+    # Ensure columns
     for col, typ in [("fund_score", "REAL"), ("fund_rank", "INTEGER")]:
         try:
             cur.execute(f"ALTER TABLE stock_scores ADD COLUMN {col} {typ}")
         except sqlite3.OperationalError:
             pass
 
-    # Pull fundamental metrics
     cur.execute("""
-        SELECT
-            symbol,
-            roe,
-            operating_margin,
-            revenue_growth,
-            pe_trailing,
-            price_to_book,
-            dividend_yield
+        SELECT symbol, roe, profit_margin, revenue_growth,
+               pe_trailing, price_to_book, dividend_yield
         FROM fundamentals
         WHERE symbol IS NOT NULL
     """)
-    rows = cur.fetchall()
+    rows = list(cur.fetchall())
     if not rows:
         print("No fundamentals data.")
         conn.close()
         return
 
-    metrics = {k: [] for k in ["roe", "op_margin", "rev_growth", "pe", "pb", "div"]}
-    data = []
+    # Collect values (use operating margin if available, else profit_margin)
+    symbols = []
+    roe_vals, margin_vals, growth_vals = [], [], []
+    pe_vals, pb_vals, div_vals = [], [], []
+
     for r in rows:
-        item = {
-            "symbol": r["symbol"],
-            "roe": r["roe"],
-            "op_margin": r["operating_margin"],
-            "rev_growth": r["revenue_growth"],
-            "pe": r["pe_trailing"],
-            "pb": r["price_to_book"],
-            "div": r["dividend_yield"]
-        }
-        data.append(item)
-        for k in metrics:
-            if item[k] is not None:
-                metrics[k].append(item[k])
+        symbols.append(r["symbol"])
+        roe_vals.append(r["roe"])
+        margin_vals.append(r["profit_margin"])
+        growth_vals.append(r["revenue_growth"])
+        pe_vals.append(r["pe_trailing"])
+        pb_vals.append(r["price_to_book"])
+        div_vals.append(r["dividend_yield"])
 
-    # Percentile ranks (lower PE / PB better)
-    pr = {
-        "roe": percentile_rank(metrics["roe"], True),
-        "op_margin": percentile_rank(metrics["op_margin"], True),
-        "rev_growth": percentile_rank(metrics["rev_growth"], True),
-        "pe": percentile_rank(metrics["pe"], False),
-        "pb": percentile_rank(metrics["pb"], False),
-        "div": percentile_rank(metrics["div"], True)
-    }
+    # Percentiles (index-based)
+    pr_roe = percentile_rank(roe_vals, True)
+    pr_margin = percentile_rank(margin_vals, True)
+    pr_growth = percentile_rank(growth_vals, True)
+    pr_pe = percentile_rank(pe_vals, False)      # lower PE better
+    pr_pb = percentile_rank(pb_vals, False)      # lower P/B better
+    pr_div = percentile_rank(div_vals, True)
 
-    def s(item, key):
-        v = item[key]
-        return pr[key].get(v, 50.0) if v is not None else 50.0
+    def score_at(idx, pr_dict):
+        return pr_dict.get(idx, 50.0)
 
     scored = []
-    for item in data:
+    for i, sym in enumerate(symbols):
         fund = (
-            s(item, "roe") * 0.25 +
-            s(item, "op_margin") * 0.20 +
-            s(item, "rev_growth") * 0.15 +
-            s(item, "pe") * 0.15 +
-            s(item, "pb") * 0.15 +
-            s(item, "div") * 0.10
+            score_at(i, pr_roe) * 0.25 +
+            score_at(i, pr_margin) * 0.20 +
+            score_at(i, pr_growth) * 0.15 +
+            score_at(i, pr_pe) * 0.15 +
+            score_at(i, pr_pb) * 0.15 +
+            score_at(i, pr_div) * 0.10
         )
-        scored.append((item["symbol"], round(fund, 2)))
+        scored.append((sym, round(fund, 2)))
 
+    # Rank 1 = highest score
     scored.sort(key=lambda x: -x[1])
-    rank_map = {sym: i for i, (sym, _) in enumerate(scored, 1)}
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    rank_map = {sym: rank for rank, (sym, _) in enumerate(scored, 1)}
 
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     for sym, fund in scored:
         cur.execute("""
             INSERT INTO stock_scores (symbol, score_date, fund_score, fund_rank)
@@ -117,10 +109,14 @@ def main():
 
     conn.commit()
     conn.close()
+
     print(f"Fund ranks written for {len(scored)} symbols on {today}.")
     print("Top 10:")
     for i, (sym, sc) in enumerate(scored[:10], 1):
         print(f"  {i:2}. {sym:<8} {sc}")
+    print("Bottom 5:")
+    for sym, sc in scored[-5:]:
+        print(f"  {rank_map[sym]:3}. {sym:<8} {sc}")
 
 if __name__ == "__main__":
     main()

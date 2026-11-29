@@ -34,7 +34,21 @@ window.Tool9 = {
         weight_ta: "25",
         weight_fund: "25",
         weight_persistence: "10",
-        weight_recovery: "10"
+        weight_recovery: "10",
+        fund_style: "growth",
+        fund_rev: "30",
+        fund_margin: "25",
+        fund_roe: "20",
+        fund_pe: "15",
+        fund_pb: "5",
+        fund_div: "5"
+    },
+
+    FUND_DEFAULTS: {
+        growth:   { rev: 30, margin: 25, roe: 20, pe: 15, pb: 5,  div: 5 },
+        balanced: { rev: 15, margin: 20, roe: 25, pe: 15, pb: 15, div: 10 },
+        income:   { rev: 10, margin: 15, roe: 20, pe: 15, pb: 10, div: 30 },
+        quality:  { rev: 15, margin: 25, roe: 30, pe: 15, pb: 10, div: 5 }
     },
 
     async show() {
@@ -190,6 +204,32 @@ window.Tool9 = {
                         </div>
                     </div>
 
+                    <div class="card">
+                        <h3>Fundamentals Style</h3>
+                        <label>Style</label>
+                        <select id="fundStyle">
+                            <option value="growth">Growth</option>
+                            <option value="balanced">Balanced</option>
+                            <option value="income">Income</option>
+                            <option value="quality">Quality</option>
+                        </select>
+                        <label>Rev Growth</label>
+                        <input type="number" id="fundRev" min="0" max="100" step="1">
+                        <label>Op Margin</label>
+                        <input type="number" id="fundMargin" min="0" max="100" step="1">
+                        <label>ROE</label>
+                        <input type="number" id="fundRoe" min="0" max="100" step="1">
+                        <label>PE</label>
+                        <input type="number" id="fundPe" min="0" max="100" step="1">
+                        <label>P/B</label>
+                        <input type="number" id="fundPb" min="0" max="100" step="1">
+                        <label>Div Yield</label>
+                        <input type="number" id="fundDiv" min="0" max="100" step="1">
+                        <div style="text-align:right; margin-top:12px;">
+                            <button class="mini-btn restore" data-section="fundstyle">Restore Defaults</button>
+                        </div>
+                    </div>
+
                 </div>
             </div>`;
 
@@ -197,11 +237,29 @@ window.Tool9 = {
         this.bindEvents();
     },
 
+    loadFundDefaults(style) {
+        const d = this.FUND_DEFAULTS[style] || this.FUND_DEFAULTS.growth;
+        const set = (id, val) => {
+            const el = document.getElementById(id);
+            if (el) el.value = val;
+        };
+        set("fundRev", d.rev);
+        set("fundMargin", d.margin);
+        set("fundRoe", d.roe);
+        set("fundPe", d.pe);
+        set("fundPb", d.pb);
+        set("fundDiv", d.div);
+    },
+
     bindEvents() {
         document.getElementById("saveBtn").onclick = () => this.saveSettings();
 
         document.querySelectorAll(".restore").forEach(btn => {
             btn.onclick = () => this.restoreSection(btn.dataset.section);
+        });
+
+        document.getElementById("fundStyle")?.addEventListener("change", (e) => {
+            this.loadFundDefaults(e.target.value);
         });
     },
 
@@ -250,6 +308,17 @@ window.Tool9 = {
             set("weightPersistence", "weight_persistence");
             set("weightRecovery", "weight_recovery");
 
+            const style = merged.fund_style || "growth";
+            const styleEl = document.getElementById("fundStyle");
+            if (styleEl) styleEl.value = style;
+            this.loadFundDefaults(style);
+            set("fundRev", "fund_rev");
+            set("fundMargin", "fund_margin");
+            set("fundRoe", "fund_roe");
+            set("fundPe", "fund_pe");
+            set("fundPb", "fund_pb");
+            set("fundDiv", "fund_div");
+
             const useVal = document.getElementById("useValuation");
             if (useVal) useVal.checked = (merged.use_valuation === "1");
         } catch (e) {
@@ -266,114 +335,95 @@ window.Tool9 = {
             candidates: ["candRankMax", "candPeMin", "candPeMax", "candPbMax", "candRequireDiv"],
             rsi: ["rsiOversold", "rsiOverbought", "rsiLength"],
             recovery: ["recLookbackMonths", "recMinDrawdown", "recMinBounce", "recRequire50ma", "recMinMcap", "recMinPrice"],
-            weightings: ["weightBase", "weightTa", "weightFund", "weightPersistence", "weightRecovery"]
+            weightings: ["weightBase", "weightTa", "weightFund", "weightPersistence", "weightRecovery"],
+            fundstyle: ["fundStyle", "fundRev", "fundMargin", "fundRoe", "fundPe", "fundPb", "fundDiv"]
         };
-        const keys = map[section] || [];
-        keys.forEach(id => {
-            const el = document.getElementById(id);
+        const ids = map[section] || [];
+        ids.forEach(id => {
             const key = this.idToKey(id);
+            const el = document.getElementById(id);
             if (el && this.defaults[key] != null) el.value = this.defaults[key];
         });
-        if (section === "valuation") {
-            document.getElementById("useValuation").checked = (this.defaults.use_valuation === "1");
+        if (section === "fundstyle") {
+            this.loadFundDefaults(document.getElementById("fundStyle").value);
         }
     },
 
     idToKey(id) {
         const map = {
-            listLimit: "listLimit",
-            riserPct: "riserPct",
-            fallerPct: "fallerPct",
-            hitThreshold: "hitThreshold",
-            notional: "notional",
-            stampPct: "stampPct",
-            trackerCloseTarget: "tracker_close_target",
-            rankWindow: "rank_window",
-            rankPresence: "rank_presence",
-            rankCutoff: "rank_cutoff",
-            peMin: "pe_min",
-            peMax: "pe_max",
-            pbMax: "pb_max",
-            requireDividend: "require_dividend",
-            candRankMax: "cand_rank_max",
-            candPeMin: "cand_pe_min",
-            candPeMax: "cand_pe_max",
-            candPbMax: "cand_pb_max",
-            candRequireDiv: "cand_require_div",
-            rsiOversold: "rsiOversold",
-            rsiOverbought: "rsiOverbought",
-            rsiLength: "rsiLength",
-            recLookbackMonths: "rec_lookback_months",
-            recMinDrawdown: "rec_min_drawdown",
-            recMinBounce: "rec_min_bounce",
-            recRequire50ma: "rec_require_50ma",
-            recMinMcap: "rec_min_mcap",
-            recMinPrice: "rec_min_price",
-            weightBase: "weight_base",
-            weightTa: "weight_ta",
-            weightFund: "weight_fund",
-            weightPersistence: "weight_persistence",
-            weightRecovery: "weight_recovery"
+            fundStyle: "fund_style",
+            fundRev: "fund_rev",
+            fundMargin: "fund_margin",
+            fundRoe: "fund_roe",
+            fundPe: "fund_pe",
+            fundPb: "fund_pb",
+            fundDiv: "fund_div"
         };
-        return map[id] || id;
+        return map[id] || id.replace(/([A-Z])/g, "_$1").toLowerCase();
     },
 
     async saveSettings() {
-        const data = {
-            listLimit: document.getElementById("listLimit")?.value,
-            riserPct: document.getElementById("riserPct")?.value,
-            fallerPct: document.getElementById("fallerPct")?.value,
-            hitThreshold: document.getElementById("hitThreshold")?.value,
-            notional: document.getElementById("notional")?.value,
-            stampPct: document.getElementById("stampPct")?.value,
-            tracker_close_target: document.getElementById("trackerCloseTarget")?.value,
-            rank_window: document.getElementById("rankWindow")?.value,
-            rank_presence: document.getElementById("rankPresence")?.value,
-            rank_cutoff: document.getElementById("rankCutoff")?.value,
-            pe_min: document.getElementById("peMin")?.value,
-            pe_max: document.getElementById("peMax")?.value,
-            pb_max: document.getElementById("pbMax")?.value,
-            require_dividend: document.getElementById("requireDividend")?.value,
-            use_valuation: document.getElementById("useValuation")?.checked ? "1" : "0",
-            cand_rank_max: document.getElementById("candRankMax")?.value,
-            cand_pe_min: document.getElementById("candPeMin")?.value,
-            cand_pe_max: document.getElementById("candPeMax")?.value,
-            cand_pb_max: document.getElementById("candPbMax")?.value,
-            cand_require_div: document.getElementById("candRequireDiv")?.value,
-            rsiOversold: document.getElementById("rsiOversold")?.value,
-            rsiOverbought: document.getElementById("rsiOverbought")?.value,
-            rsiLength: document.getElementById("rsiLength")?.value,
-            rec_lookback_months: document.getElementById("recLookbackMonths")?.value,
-            rec_min_drawdown: document.getElementById("recMinDrawdown")?.value,
-            rec_min_bounce: document.getElementById("recMinBounce")?.value,
-            rec_require_50ma: document.getElementById("recRequire50ma")?.value,
-            rec_min_mcap: document.getElementById("recMinMcap")?.value,
-            rec_min_price: document.getElementById("recMinPrice")?.value,
-            weight_base: document.getElementById("weightBase")?.value,
-            weight_ta: document.getElementById("weightTa")?.value,
-            weight_fund: document.getElementById("weightFund")?.value,
-            weight_persistence: document.getElementById("weightPersistence")?.value,
-            weight_recovery: document.getElementById("weightRecovery")?.value
+        const payload = {
+            listLimit: document.getElementById("listLimit").value,
+            riserPct: document.getElementById("riserPct").value,
+            fallerPct: document.getElementById("fallerPct").value,
+            hitThreshold: document.getElementById("hitThreshold").value,
+            notional: document.getElementById("notional").value,
+            stampPct: document.getElementById("stampPct").value,
+            tracker_close_target: document.getElementById("trackerCloseTarget").value,
+            rank_window: document.getElementById("rankWindow").value,
+            rank_presence: document.getElementById("rankPresence").value,
+            rank_cutoff: document.getElementById("rankCutoff").value,
+            pe_min: document.getElementById("peMin").value,
+            pe_max: document.getElementById("peMax").value,
+            pb_max: document.getElementById("pbMax").value,
+            require_dividend: document.getElementById("requireDividend").value,
+            use_valuation: document.getElementById("useValuation").checked ? "1" : "0",
+            cand_rank_max: document.getElementById("candRankMax").value,
+            cand_pe_min: document.getElementById("candPeMin").value,
+            cand_pe_max: document.getElementById("candPeMax").value,
+            cand_pb_max: document.getElementById("candPbMax").value,
+            cand_require_div: document.getElementById("candRequireDiv").value,
+            rsiOversold: document.getElementById("rsiOversold").value,
+            rsiOverbought: document.getElementById("rsiOverbought").value,
+            rsiLength: document.getElementById("rsiLength").value,
+            rec_lookback_months: document.getElementById("recLookbackMonths").value,
+            rec_min_drawdown: document.getElementById("recMinDrawdown").value,
+            rec_min_bounce: document.getElementById("recMinBounce").value,
+            rec_require_50ma: document.getElementById("recRequire50ma").value,
+            rec_min_mcap: document.getElementById("recMinMcap").value,
+            rec_min_price: document.getElementById("recMinPrice").value,
+            weight_base: document.getElementById("weightBase").value,
+            weight_ta: document.getElementById("weightTa").value,
+            weight_fund: document.getElementById("weightFund").value,
+            weight_persistence: document.getElementById("weightPersistence").value,
+            weight_recovery: document.getElementById("weightRecovery").value,
+            fund_style: document.getElementById("fundStyle").value,
+            fund_rev: document.getElementById("fundRev").value,
+            fund_margin: document.getElementById("fundMargin").value,
+            fund_roe: document.getElementById("fundRoe").value,
+            fund_pe: document.getElementById("fundPe").value,
+            fund_pb: document.getElementById("fundPb").value,
+            fund_div: document.getElementById("fundDiv").value
         };
 
         try {
             const res = await fetch("/settings/save", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(data)
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify(payload)
             });
             const msg = document.getElementById("settings-msg");
             if (res.ok) {
-                msg.textContent = "Settings saved.";
-                msg.style.color = "#7fdbff";
+                msg.textContent = "Settings saved";
+                msg.style.color = "#4ade80";
             } else {
-                msg.textContent = "Save failed.";
+                msg.textContent = "Save failed";
                 msg.style.color = "#f87171";
             }
+            setTimeout(() => { msg.textContent = ""; }, 2000);
         } catch (e) {
-            const msg = document.getElementById("settings-msg");
-            msg.textContent = "Save failed.";
-            msg.style.color = "#f87171";
+            document.getElementById("settings-msg").textContent = "Save error";
         }
     }
 };

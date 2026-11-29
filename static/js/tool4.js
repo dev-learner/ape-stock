@@ -1,5 +1,6 @@
 // static/js/tool4.js
 // Dual rank columns: Rank = base_rank, Rank # = active screener rank.
+// Graceful stale-score message.
 
 window.Tool4 = {
     mode: "base",
@@ -14,21 +15,33 @@ window.Tool4 = {
         else await this.showBase();
     },
 
+    showStaleMessage() {
+        document.getElementById("results").innerHTML = `
+            <div style="padding:24px; text-align:center; color:#f59e0b;">
+                <h2>Scores are being refreshed</h2>
+                <p>Ranks will appear automatically once the update finishes.<br>
+                You can also run “Update Base Ranks” from Tool 2.</p>
+            </div>`;
+    },
+
     async showBase() {
         const res = await fetch("/screener?mode=base");
         const data = await res.json();
+        if (data.scores_stale) return this.showStaleMessage();
         this.render(data.rows || [], "Momentum 40% + Quality 30% + Valuation 20% + Liquidity 10%");
     },
 
     async showTA() {
         const res = await fetch("/screener?mode=ta");
         const data = await res.json();
+        if (data.scores_stale) return this.showStaleMessage();
         this.render(data.rows || [], "3m 25% + 6m 20% + vs 50MA 20% + vs 200MA 15% + Dist 52w 10% + Vol 20d 10%");
     },
 
     async showPersistence() {
         const res = await fetch("/screener?mode=full");
         const data = await res.json();
+        if (data.scores_stale) return this.showStaleMessage();
         this.render(data.rows || [], "Window 35d, Presence ≥50%, Rank ≤12");
     },
 
@@ -52,6 +65,8 @@ window.Tool4 = {
 
         const taRes = await fetch("/screener?mode=base");
         const taData = await taRes.json();
+        if (taData.scores_stale) return this.showStaleMessage();
+
         const taMap = {};
         (taData.rows || []).forEach(r => { taMap[r.symbol] = r; });
 

@@ -258,7 +258,7 @@ window.Tool12 = {
                                 <span>Rev Growth <strong>${fmt(row.revenue_growth, 1, "%")}</strong></span>
                             </div>
                         </div>
-                        <div style="width:340px; border-left:1px solid #333; padding:10px 14px; font-size:0.85rem; line-height:1.5; background:#111;">
+                        <div style="width:600px; border-left:1px solid #333; padding:10px 14px; font-size:0.85rem; line-height:1.5; background:#111;">
                             <div style="color:#7fdbff; font-weight:bold; margin-bottom:6px;">Company Description:</div>
                             <div>${description}</div>
                         </div>

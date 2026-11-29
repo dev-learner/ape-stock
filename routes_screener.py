@@ -2,6 +2,7 @@
 # Screener endpoint.
 # Modes: base, ta, full, optimal (default).
 # Always returns base_rank; "rank" field holds the active screener rank.
+# Gracefully reports when scores are stale.
 
 from flask import Blueprint, request, jsonify
 from db import get_db, get_setting
@@ -31,7 +32,13 @@ def screener():
         """)
         rows = [dict(r) for r in cur.fetchall()]
         conn.close()
-        return jsonify({"rows": rows, "mode": "base"})
+        scores_stale = not any(r.get("base_rank") for r in rows)
+        return jsonify({
+            "rows": rows,
+            "mode": "base",
+            "scores_stale": scores_stale,
+            "message": "Scores are being refreshed" if scores_stale else None
+        })
 
     if mode == "ta":
         cur.execute("""
@@ -50,7 +57,13 @@ def screener():
         """)
         rows = [dict(r) for r in cur.fetchall()]
         conn.close()
-        return jsonify({"rows": rows, "mode": "ta"})
+        scores_stale = not any(r.get("base_rank") for r in rows)
+        return jsonify({
+            "rows": rows,
+            "mode": "ta",
+            "scores_stale": scores_stale,
+            "message": "Scores are being refreshed" if scores_stale else None
+        })
 
     # --- existing full / optimal logic ---
     use_valuation = get_setting("use_valuation", "0") == "1"
@@ -149,4 +162,11 @@ def screener():
 
     rows = [dict(r) for r in cur.fetchall()]
     conn.close()
-    return jsonify({"rows": rows, "rank_date": rank_date, "mode": mode})
+    scores_stale = not any(r.get("base_rank") for r in rows)
+    return jsonify({
+        "rows": rows,
+        "rank_date": rank_date,
+        "mode": mode,
+        "scores_stale": scores_stale,
+        "message": "Scores are being refreshed" if scores_stale else None
+    })

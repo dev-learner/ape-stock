@@ -1,7 +1,6 @@
 // static/js/tool6.js
 // Tool 6 — Fundamentals
-// Dual rank columns: Rank = base_rank, Rank # = active screener rank.
-// Modes: Base, Fundamentals (valuation filter + fund rank), Recovery.
+// Dual rank columns. Graceful stale-score message.
 
 window.Tool6 = {
     mode: "base",
@@ -15,25 +14,32 @@ window.Tool6 = {
         else await this.showBase();
     },
 
+    showStaleMessage() {
+        document.getElementById("results").innerHTML = `
+            <div style="padding:24px; text-align:center; color:#f59e0b;">
+                <h2>Scores are being refreshed</h2>
+                <p>Ranks will appear automatically once the update finishes.<br>
+                You can also run “Update Base Ranks” from Tool 2.</p>
+            </div>`;
+    },
+
     async showBase() {
         const res = await fetch("/fundamentals?mode=base");
         const data = await res.json();
+        if (data.scores_stale) return this.showStaleMessage();
         this.render(data.rows || [], "Momentum 40% + Quality 30% + Valuation 20% + Liquidity 10%");
     },
 
     async showFund() {
         const res = await fetch("/fundamentals?mode=fund");
         const data = await res.json();
+        if (data.scores_stale) return this.showStaleMessage();
 
         let settings = {};
         try {
             const sRes = await fetch("/settings/get");
             settings = await sRes.json();
         } catch (e) {}
-
-        const criteria = `PE ${settings.pe_min || 5}–${settings.pe_max || 40}, ` +
-                         `P/B < ${settings.pb_max || 4}, ` +
-                         `Div required: ${settings.require_dividend === "1" ? "Yes" : "No"}`;
 
         this.render(data.rows || [], "ROE 25% + Op Margin 20% + Rev Growth 15% + PE 15% + P/B 15% + Div Yield 10%");
     },
@@ -49,20 +55,17 @@ window.Tool6 = {
             settings = await sRes.json();
         } catch (e) {}
 
-        const criteria = `Lookback ${settings.rec_lookback_months || 12}m, ` +
-                         `Drawdown ≥${settings.rec_min_drawdown || 35}%, ` +
-                         `Bounce ≥${settings.rec_min_bounce || 15}%, ` +
-                         `Above 50MA: ${settings.rec_require_50ma !== "0" ? "Yes" : "No"}, ` +
-                         `MCap ≥£${settings.rec_min_mcap || 500}m`;
+        const criteria = `Lookback ${settings.rec_lookback_months || 12}m, Drawdown ≥${settings.rec_min_drawdown || 35}%, Bounce ≥${settings.rec_min_bounce || 15}%, Above 50MA: ${settings.rec_require_50ma !== "0" ? "Yes" : "No"}, MCap ≥£${settings.rec_min_mcap || 500}m`;
 
         if (!recoveryRows.length) {
             this.render([], criteria);
             return;
         }
 
-        // Pull base ranks so Rank column is populated
         const baseRes = await fetch("/fundamentals?mode=base");
         const baseData = await baseRes.json();
+        if (baseData.scores_stale) return this.showStaleMessage();
+
         const baseMap = {};
         (baseData.rows || []).forEach(r => { baseMap[r.symbol] = r; });
 

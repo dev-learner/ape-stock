@@ -39,11 +39,48 @@
     <label for="trackerCloseTarget">Tracker Close Target (%)</label>
     <input type="number" id="trackerCloseTarget" min="1" max="10" step="0.5" value="3">
 
+    <!-- Fundamentals Style -->
+    <div class="card" style="margin-top:24px; padding:16px; border:1px solid #334155; border-radius:8px;">
+        <h3>Fundamentals Style</h3>
+        <label>Style
+            <select id="fund_style">
+                <option value="growth">Growth</option>
+                <option value="balanced">Balanced</option>
+                <option value="income">Income</option>
+                <option value="quality">Quality</option>
+            </select>
+        </label>
+        <label>Rev Growth <input type="number" id="fund_rev" step="1" min="0" max="100" value="30"></label>
+        <label>Op Margin <input type="number" id="fund_margin" step="1" min="0" max="100" value="25"></label>
+        <label>ROE <input type="number" id="fund_roe" step="1" min="0" max="100" value="20"></label>
+        <label>PE <input type="number" id="fund_pe" step="1" min="0" max="100" value="15"></label>
+        <label>P/B <input type="number" id="fund_pb" step="1" min="0" max="100" value="5"></label>
+        <label>Div Yield <input type="number" id="fund_div" step="1" min="0" max="100" value="5"></label>
+        <p class="hint" style="font-size:0.85em; color:#94a3b8;">Weights should total 100. Changing style loads its defaults.</p>
+    </div>
+
     <button id="saveBtn">Save Settings</button>
     <div id="settings-msg"></div>
 </div>
 
 <script>
+const FUND_DEFAULTS = {
+    growth:   { rev: 30, margin: 25, roe: 20, pe: 15, pb: 5,  div: 5 },
+    balanced: { rev: 15, margin: 20, roe: 25, pe: 15, pb: 15, div: 10 },
+    income:   { rev: 10, margin: 15, roe: 20, pe: 15, pb: 10, div: 30 },
+    quality:  { rev: 15, margin: 25, roe: 30, pe: 15, pb: 10, div: 5 }
+};
+
+function loadFundDefaults(style) {
+    const d = FUND_DEFAULTS[style] || FUND_DEFAULTS.growth;
+    document.getElementById("fund_rev").value = d.rev;
+    document.getElementById("fund_margin").value = d.margin;
+    document.getElementById("fund_roe").value = d.roe;
+    document.getElementById("fund_pe").value = d.pe;
+    document.getElementById("fund_pb").value = d.pb;
+    document.getElementById("fund_div").value = d.div;
+}
+
 async function loadSettings() {
     try {
         const res = await fetch("/settings/get");
@@ -65,7 +102,17 @@ async function loadSettings() {
         set("stampPct", "stampPct");
         set("trackerCloseTarget", "tracker_close_target");
 
-        // Keep localStorage in sync for Tool 8 etc.
+        const style = s.fund_style || "growth";
+        document.getElementById("fund_style").value = style;
+        loadFundDefaults(style);
+        // override with any saved custom weights
+        set("fund_rev", "fund_rev");
+        set("fund_margin", "fund_margin");
+        set("fund_roe", "fund_roe");
+        set("fund_pe", "fund_pe");
+        set("fund_pb", "fund_pb");
+        set("fund_div", "fund_div");
+
         if (s.listLimit) localStorage.setItem("listLimit", s.listLimit);
         if (s.riserPct) localStorage.setItem("riserPct", s.riserPct);
         if (s.fallerPct) localStorage.setItem("fallerPct", s.fallerPct);
@@ -77,6 +124,10 @@ async function loadSettings() {
     }
 }
 
+document.getElementById("fund_style").addEventListener("change", (e) => {
+    loadFundDefaults(e.target.value);
+});
+
 document.getElementById("saveBtn").addEventListener("click", async () => {
     const payload = {
         listLimit: document.getElementById("listLimit").value,
@@ -85,7 +136,14 @@ document.getElementById("saveBtn").addEventListener("click", async () => {
         hitThreshold: document.getElementById("hitThreshold").value,
         notional: document.getElementById("notional").value,
         stampPct: document.getElementById("stampPct").value,
-        tracker_close_target: document.getElementById("trackerCloseTarget").value
+        tracker_close_target: document.getElementById("trackerCloseTarget").value,
+        fund_style: document.getElementById("fund_style").value,
+        fund_rev: document.getElementById("fund_rev").value,
+        fund_margin: document.getElementById("fund_margin").value,
+        fund_roe: document.getElementById("fund_roe").value,
+        fund_pe: document.getElementById("fund_pe").value,
+        fund_pb: document.getElementById("fund_pb").value,
+        fund_div: document.getElementById("fund_div").value
     };
 
     try {
@@ -97,7 +155,6 @@ document.getElementById("saveBtn").addEventListener("click", async () => {
 
         const msg = document.getElementById("settings-msg");
         if (res.ok) {
-            // Write to localStorage so Tool 8 sees the values immediately
             localStorage.setItem("listLimit", payload.listLimit);
             localStorage.setItem("riserPct", payload.riserPct);
             localStorage.setItem("fallerPct", payload.fallerPct);
