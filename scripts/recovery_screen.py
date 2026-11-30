@@ -1,23 +1,11 @@
 # scripts/recovery_screen.py
 # NAME: Recovery Screen
 # DESC: Lists stocks that have recovered from a deep drawdown using locked parameters, with current rank.
-# DETAIL: Identifies FTSE names that made a high in the last 12 months, fell at least 35 % from that high, have since bounced at least 15 % from the low, and are currently above their 50-day moving average. Minimum market cap £500 m. Shows high/low dates and prices, absolute and percentage drawdown/bounce, current price, and the stock’s current position in the full Screener ranking (if ranked). Read-only.
+# DETAIL: Identifies names with a high in the last 12 months, ≥35% drawdown, ≥15% bounce, above 50-day MA, min market cap £500m.
+#         Market cap now read from technicals. Read-only.
 # ALLOW_DELETE: 0
 # RUN: Tool2
 # CATEGORY: uncategorised
-
-"""
-Recovery Screen
----------------
-Locked parameters:
-- Look-back: 12 months
-- Minimum drawdown: 35 %
-- Recovery from low: 15 %
-- Must be above 50-day MA
-- Minimum market cap: £500 m
-
-Also shows the current full-rank position from daily_ranks.
-"""
 
 import sqlite3
 from pathlib import Path
@@ -42,7 +30,6 @@ def main():
           f"Recovery from low: {RECOVERY_FROM_LOW}% | Above 50MA: {REQUIRE_ABOVE_50MA}")
     print(f"Min market cap: £{MIN_MARKET_CAP/1e6:.0f}m\n")
 
-    # Price history
     cur.execute("""
         SELECT symbol, date, close
         FROM daily_closes
@@ -53,11 +40,14 @@ def main():
     for r in cur.fetchall():
         by_sym[r["symbol"]].append((r["date"], float(r["close"])))
 
-    # Names and market caps
-    cur.execute("SELECT symbol, market_cap, name FROM index_quotes")
+    # Name from index_quotes, market cap from technicals
+    cur.execute("""
+        SELECT q.symbol, q.name, t.market_cap
+        FROM index_quotes q
+        LEFT JOIN technicals t ON t.symbol = q.symbol
+    """)
     meta = {r["symbol"]: {"mcap": r["market_cap"], "name": r["name"]} for r in cur.fetchall()}
 
-    # Latest full ranks
     cur.execute("SELECT MAX(date) FROM daily_ranks")
     rank_date = cur.fetchone()[0]
     ranks = {}

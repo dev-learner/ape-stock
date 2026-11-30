@@ -39,7 +39,7 @@ def composite_screen():
             q.change_pct,
             s.base_score,
             s.ta_score,
-            s.fund_score_growth,
+            s.fund_score_growth AS fund_score,
             s.persistence_score,
             s.recovery_score,
             s.composite_score,
@@ -64,7 +64,7 @@ def composite_screen():
         LEFT JOIN technicals t ON t.symbol = s.symbol
         LEFT JOIN company_descriptions cd ON cd.symbol = s.symbol
         WHERE s.score_date = (SELECT MAX(score_date) FROM stock_scores)
-          AND s.composite_rank IS NOT NULL
+        AND s.composite_rank IS NOT NULL
         ORDER BY s.composite_rank ASC
     """)
     rows = [dict(r) for r in cur.fetchall()]
@@ -99,6 +99,146 @@ def composite_screen():
         "rows": rows
     })
 
+@bp.route("/screens/growth")
+def growth_screen():
+    """Pure Growth screener.
+    Ranks only stocks that have the required fundamental fields.
+    Includes TA metrics and company description for the Expand view.
+    """
+    from db import get_setting
+    from collections import defaultdict
+
+    def w(key, default):
+        try:
+            return float(get_setting(key, default))
+        except (TypeError, ValueError):
+            return float(default)
+
+    weights = {
+        "rev": w("fund_rev", 30),
+        "margin": w("fund_margin", 25),
+        "roe": w("fund_roe", 20),
+        "pe": w("fund_pe", 15),
+        "pb": w("fund_pb", 5),
+        "div": w("fund_div", 5),
+    }
+    total = sum(weights.values()) or 100
+    for k in weights:
+        weights[k] /= total
+
+    conn = get_db()
+    cur = conn.cursor()
+
+    cur.execute("""
+        SELECT
+            f.symbol,
+            q.name,
+            f.sector,
+            f.revenue_growth,
+            f.profit_margin,
+            f.roe,
+            f.pe_trailing,
+            f.pe_forward,
+            f.price_to_book,
+            f.dividend_yield,
+            q.price,
+            q.change_pct,
+            t.ret_3m,
+            t.ret_6m,
+            t.pct_from_50ma,
+            t.pct_from_200ma,
+            t.dist_52w_high,
+            t.vol_20d,
+            cd.description
+        FROM fundamentals f
+        LEFT JOIN index_quotes q ON q.symbol = f.symbol
+        LEFT JOIN technicals t ON t.symbol = f.symbol
+        LEFT JOIN company_descriptions cd ON cd.symbol = f.symbol
+        WHERE f.revenue_growth IS NOT NULL
+          AND f.profit_margin IS NOT NULL
+          AND f.roe IS NOT NULL
+    """)
+    rows = [dict(r) for r in cur.fetchall()]
+
+    def percentile(values, higher_is_better=True):
+        clean = [(i, v) for i, v in enumerate(values) if v is not None]
+        if not clean:
+            return {}
+        sorted_clean = sorted(clean, key=lambda x: x[1], reverse=not higher_is_better)
+        n = len(sorted_clean)
+        ranks = {}
+        for idx, (orig_i, _) in enumerate(sorted_clean):
+            ranks[orig_i] = 100.0 * (n - idx) / n
+        return ranks
+
+    rev_vals = [r["revenue_growth"] for r in rows]
+    margin_vals = [r["profit_margin"] for r in rows]
+    roe_vals = [r["roe"] for r in rows]
+    pe_vals = [r["pe_trailing"] for r in rows]
+    pb_vals = [r["price_to_book"] for r in rows]
+    div_vals = [r["dividend_yield"] for r in rows]
+
+    pr_rev = percentile(rev_vals, True)
+    pr_margin = percentile(margin_vals, True)
+    pr_roe = percentile(roe_vals, True)
+    pr_pe = percentile(pe_vals, False)
+    pr_pb = percentile(pb_vals, False)
+    pr_div = percentile(div_vals, True)
+
+    scored = []
+    for i, r in enumerate(rows):
+        score = (
+            pr_rev.get(i, 50) * weights["rev"] +
+            pr_margin.get(i, 50) * weights["margin"] +
+            pr_roe.get(i, 50) * weights["roe"] +
+            pr_pe.get(i, 50) * weights["pe"] +
+            pr_pb.get(i, 50) * weights["pb"] +
+            pr_div.get(i, 50) * weights["div"]
+        )
+        r["score"] = round(score, 2)
+        scored.append(r)
+
+    scored.sort(key=lambda x: -x["score"])
+    for rank, r in enumerate(scored, 1):
+        r["rank"] = rank
+
+    # Apply Limit Lists
+    limit_raw = get_setting("listLimit", "25")
+    limit = None
+    if limit_raw and str(limit_raw).lower() != "all":
+        try:
+            limit = int(limit_raw)
+            if limit <= 0:
+                limit = None
+        except (TypeError, ValueError):
+            limit = None
+
+    if limit is not None:
+        scored = scored[:limit]
+
+    # Attach price history for sparklines
+    if scored:
+        symbols = [r["symbol"] for r in scored]
+        placeholders = ",".join("?" * len(symbols))
+        cur.execute(f"""
+            SELECT symbol, date, close
+            FROM daily_closes
+            WHERE close IS NOT NULL AND symbol IN ({placeholders})
+            ORDER BY symbol, date
+        """, symbols)
+        by_sym = defaultdict(list)
+        for row in cur.fetchall():
+            by_sym[row["symbol"]].append(float(row["close"]))
+        for r in scored:
+            series = by_sym.get(r["symbol"], [])
+            r["prices"] = series[-2520:] if series else []
+
+    conn.close()
+    return jsonify({
+        "screen": "growth",
+        "count": len(scored),
+        "rows": scored
+    })
 
 @bp.route("/screens/recovery")
 def recovery_screen():

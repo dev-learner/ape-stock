@@ -1,29 +1,12 @@
 # scripts/update_screener_metrics.py
 # NAME: Update Screener Metrics
 # DESC: Computes and stores technical metrics used by the Screener (Tool 4).
-# DETAIL: Calculates 3-month and 6-month returns, distance from 52-week high, position relative to 50- and 200-day moving averages, 20-day volatility, and sector-relative performance. Results are written back to the index_quotes table. Automatically run by the application when the metrics are stale. Safe to run manually. Does not delete data.
+# DETAIL: Calculates 3m/6m returns, distance from 52w high, 50/200 MA position,
+#         20-day volatility and sector-relative performance.
+#         Writes results to the technicals table. Safe to re-run.
 # ALLOW_DELETE: 0
 # RUN: Tool2
 # CATEGORY: scores
-
-"""
-Update Screener Metrics
------------------------
-Computes a set of technical indicators for every FTSE constituent that has
-sufficient daily close history and stores them in the index_quotes table.
-
-Metrics calculated:
-- ret_3m / ret_6m          : percentage returns
-- dist_52w_high            : distance from 52-week high
-- above_50ma / pct_from_50ma
-- above_200ma / pct_from_200ma
-- vol_20d                  : 20-day realised volatility
-- sector_rel_1d / sector_rel_5d : relative to sector average
-
-The script is called automatically from app.py when the stored timestamp
-is older than the configured threshold. It can also be run manually from
-Tool 2.
-"""
 
 import sqlite3
 from pathlib import Path
@@ -40,26 +23,6 @@ def main():
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
 
-    # Ensure all required columns exist (safe on every run)
-    columns = [
-        ("ret_3m", "REAL"),
-        ("ret_6m", "REAL"),
-        ("dist_52w_high", "REAL"),
-        ("above_50ma", "INTEGER"),
-        ("pct_from_50ma", "REAL"),
-        ("above_200ma", "INTEGER"),
-        ("pct_from_200ma", "REAL"),
-        ("vol_20d", "REAL"),
-        ("sector_rel_1d", "REAL"),
-        ("sector_rel_5d", "REAL"),
-    ]
-    for col, typ in columns:
-        try:
-            cur.execute(f"ALTER TABLE index_quotes ADD COLUMN {col} {typ}")
-        except sqlite3.OperationalError:
-            pass  # column already exists
-    conn.commit()
-
     print("Loading daily closes...")
     cur.execute("""
         SELECT symbol, date, close
@@ -72,7 +35,7 @@ def main():
         by_sym[r["symbol"]].append(r["close"])
 
     print("Loading sectors...")
-    cur.execute("SELECT symbol, sector FROM index_quotes WHERE sector IS NOT NULL")
+    cur.execute("SELECT symbol, sector FROM fundamentals WHERE sector IS NOT NULL")
     sectors = {r["symbol"]: r["sector"] for r in cur.fetchall()}
 
     print("Computing metrics...")
@@ -126,11 +89,10 @@ def main():
             sym, ret_1d, ret_5d, sector
         ))
 
-    # Sector averages
     avg_1d = {s: sum(v)/len(v) for s, v in sector_1d.items() if v}
     avg_5d = {s: sum(v)/len(v) for s, v in sector_5d.items() if v}
 
-    print(f"Writing {len(updates)} rows...")
+    print(f"Writing {len(updates)} rows to technicals...")
     batch = []
     for u in updates:
         (ret_3m, ret_6m, dist_52w,
@@ -143,19 +105,31 @@ def main():
         batch.append((
             ret_3m, ret_6m, dist_52w,
             above_50, pct_50, above_200, pct_200,
-            vol_20d, rel_1d, rel_5d, sym
+            vol_20d, rel_1d, rel_5d,
+            datetime.now(UK).isoformat(),
+            sym
         ))
 
     cur.executemany("""
-        UPDATE index_quotes
-        SET ret_3m=?, ret_6m=?, dist_52w_high=?,
-            above_50ma=?, pct_from_50ma=?,
-            above_200ma=?, pct_from_200ma=?,
-            vol_20d=?, sector_rel_1d=?, sector_rel_5d=?
-        WHERE symbol=?
-    """, batch)
+        INSERT INTO technicals (
+            symbol, ret_3m, ret_6m, dist_52w_high,
+            above_50ma, pct_from_50ma, above_200ma, pct_from_200ma,
+            vol_20d, sector_rel_1d, sector_rel_5d, updated
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(symbol) DO UPDATE SET
+            ret_3m = excluded.ret_3m,
+            ret_6m = excluded.ret_6m,
+            dist_52w_high = excluded.dist_52w_high,
+            above_50ma = excluded.above_50ma,
+            pct_from_50ma = excluded.pct_from_50ma,
+            above_200ma = excluded.above_200ma,
+            pct_from_200ma = excluded.pct_from_200ma,
+            vol_20d = excluded.vol_20d,
+            sector_rel_1d = excluded.sector_rel_1d,
+            sector_rel_5d = excluded.sector_rel_5d,
+            updated = excluded.updated
+    """, [(b[-1], *b[:-1]) for b in batch])
 
-    # Record timestamp so the app knows the metrics are fresh
     now = datetime.now(UK).isoformat()
     cur.execute("""
         INSERT INTO app_settings (key, value)
@@ -165,7 +139,7 @@ def main():
 
     conn.commit()
     conn.close()
-    print("Done. Screener metrics updated.")
+    print("Done. Screener metrics updated in technicals.")
 
 if __name__ == "__main__":
     main()

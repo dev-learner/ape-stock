@@ -94,9 +94,24 @@ def ensure_fundamentals():
         print("Fundamentals up to date")
 
 def ensure_scores():
-    """Ensure all component scores and the composite exist for today."""
-    if _needs_run("scores_updated", hours=20):
-        print("Scores stale or missing — updating…")
+    """Ensure all component scores and the composite exist for today.
+    Also forces a run if recovery scores are completely missing.
+    """
+    from db import get_db
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT COUNT(recovery_score)
+        FROM stock_scores
+        WHERE score_date = (SELECT MAX(score_date) FROM stock_scores)
+    """)
+    recovery_count = cur.fetchone()[0] or 0
+    conn.close()
+
+    needs_run = _needs_run("scores_updated", hours=20) or recovery_count == 0
+
+    if needs_run:
+        print("Scores stale, missing, or recovery scores empty — updating…")
         scripts = [
             "update_base_ranks.py",
             "update_ta_ranks.py",
@@ -111,8 +126,8 @@ def ensure_scores():
                 subprocess.run([sys.executable, str(script)], check=False, timeout=180)
             except Exception as e:
                 print(f"{name} failed: {e}")
+
         # stamp the timestamp
-        from db import get_db
         conn = get_db()
         cur = conn.cursor()
         now = datetime.now(ZoneInfo("Europe/London")).isoformat()
@@ -124,7 +139,7 @@ def ensure_scores():
         conn.commit()
         conn.close()
     else:
-        print("Scores up to date")        
+        print("Scores up to date")
 
 if __name__ == "__main__":
     init_db()

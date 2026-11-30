@@ -1,56 +1,55 @@
 // static/js/tool12.js
-// Tool 12 — Screeners
-// Composite ranking with live weight inputs, Expand (TA + Fund detail rows),
-// component scores, sparklines (MAs + largest-drawdown path), modal,
-// select-all and Track! button.
+// Tool 12 — Pure Screeners
+// First screener: Growth
+// Inline sparkline = 1 year; modal supports 1y / 5y / 10y
 
 window.Tool12 = {
+    screener: "growth",
+
     async show() {
         const container = document.getElementById("results");
-        container.innerHTML = `<div style="padding:16px; color:#aaa;">Loading composite ranking…</div>`;
+        container.innerHTML = `<div style="padding:16px; color:#aaa;">Loading Growth screener…</div>`;
 
         try {
-            const [compRes, settingsRes] = await Promise.all([
-                fetch("/screens/composite"),
+            const [dataRes, settingsRes] = await Promise.all([
+                fetch("/screens/growth"),
                 fetch("/settings/get")
             ]);
-            const data = await compRes.json();
+            const data = await dataRes.json();
             const settings = settingsRes.ok ? await settingsRes.json() : {};
-            this.render(data.rows || [], settings, data.limited);
+            this.render(data.rows || [], settings);
         } catch (e) {
-            container.innerHTML = `<div style="padding:16px; color:#f87171;">Failed to load screen: ${e}</div>`;
+            container.innerHTML = `<div style="padding:16px; color:#f87171;">Failed to load screener: ${e}</div>`;
         }
     },
 
-    render(rows, settings = {}, dataLimited = false) {
+    render(rows, settings = {}) {
         const container = document.getElementById("results");
+        const fmt = (v, dec = 1) => v != null ? Number(v).toFixed(dec) : "";
 
-        const fmt = (v) => v != null ? Number(v).toFixed(1) : "";
-
-        const wBase = settings.weight_base ?? "30";
-        const wTa = settings.weight_ta ?? "25";
-        const wFund = settings.weight_fund ?? "25";
-        const wPers = settings.weight_persistence ?? "10";
-        const wRec = settings.weight_recovery ?? "10";
-
-        const limitNote = dataLimited ? ` (top ${rows.length})` : ` (${rows.length})`;
+        const wRev = settings.fund_rev ?? "30";
+        const wMargin = settings.fund_margin ?? "25";
+        const wRoe = settings.fund_roe ?? "20";
+        const wPe = settings.fund_pe ?? "15";
+        const wPb = settings.fund_pb ?? "5";
+        const wDiv = settings.fund_div ?? "5";
 
         const tableRows = rows.map(r => `
             <tr>
                 <td>${r.symbol}</td>
                 <td>${(r.name || "").substring(0, 28)}</td>
                 <td>${r.sector || ""}</td>
-                <td class="num">${r.composite_rank ?? ""}</td>
-                <td class="num">${fmt(r.composite_score)}</td>
-                <td class="num">${fmt(r.base_score)}</td>
-                <td class="num">${fmt(r.ta_score)}</td>
-                <td class="num">${fmt(r.fund_score)}</td>
-                <td class="num">${fmt(r.persistence_score)}</td>
-                <td class="num">${fmt(r.recovery_score)}</td>
+                <td class="num">${r.rank ?? ""}</td>
+                <td class="num">${fmt(r.revenue_growth, 1)}</td>
+                <td class="num">${fmt(r.profit_margin, 1)}</td>
+                <td class="num">${fmt(r.roe, 1)}</td>
+                <td class="num">${fmt(r.pe_trailing, 1)}</td>
+                <td class="num">${fmt(r.price_to_book, 2)}</td>
+                <td class="num">${fmt(r.dividend_yield, 2)}</td>
                 <td class="num">${r.price != null ? formatNumber(r.price) : ""}</td>
                 <td class="num ${(r.change_pct || 0) >= 0 ? "positive" : "negative"}">${r.change_pct != null ? r.change_pct.toFixed(2) + "%" : ""}</td>
                 <td><canvas class="spark composite-spark" width="120" height="32"
-                            data-prices="${JSON.stringify(r.prices || [])}"
+                            data-prices="${JSON.stringify((r.prices || []).slice(-252))}"
                             data-symbol="${r.symbol}"
                             data-name="${(r.name || "").replace(/"/g, "&quot;")}"
                             style="cursor:pointer;"></canvas></td>
@@ -60,13 +59,11 @@ window.Tool12 = {
 
         container.innerHTML = `
             <div class="region-bar" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-                <h3 style="margin:0;">Composite${limitNote} using weights:</h3>
-                <div style="display:flex; gap:12px; align-items:center; font-size:0.9rem;">
-                    <label>Base <input type="number" id="w-base" value="${wBase}" min="0" max="100" step="1" style="width:60px;"></label>
-                    <label>TA <input type="number" id="w-ta" value="${wTa}" min="0" max="100" step="1" style="width:60px;"></label>
-                    <label>Fund <input type="number" id="w-fund" value="${wFund}" min="0" max="100" step="1" style="width:60px;"></label>
-                    <label>Pers <input type="number" id="w-pers" value="${wPers}" min="0" max="100" step="1" style="width:60px;"></label>
-                    <label>Rec <input type="number" id="w-rec" value="${wRec}" min="0" max="100" step="1" style="width:60px;"></label>
+                <div style="display:flex; align-items:center; gap:12px;">
+                    <h3 style="margin:0;">Screener:</h3>
+                    <select id="screener-select" class="mini-btn">
+                        <option value="growth" selected>Growth</option>
+                    </select>
                 </div>
                 <div style="display:flex; gap:8px;">
                     <button id="expand-btn" class="mini-btn">Expand</button>
@@ -80,12 +77,18 @@ window.Tool12 = {
                         <th>Name</th>
                         <th>Sector</th>
                         <th class="num">Rank</th>
-                        <th class="num">Score</th>
-                        <th class="num">Base</th>
-                        <th class="num">TA</th>
-                        <th class="num">Fund</th>
-                        <th class="num">Pers</th>
-                        <th class="num">Rec</th>
+                        <th class="num">Rev Growth<br>
+                            <input type="number" id="w-rev" value="${wRev}" min="0" max="100" step="1" style="width:42px; font-size:0.8rem;"></th>
+                        <th class="num">Op Margin<br>
+                            <input type="number" id="w-margin" value="${wMargin}" min="0" max="100" step="1" style="width:42px; font-size:0.8rem;"></th>
+                        <th class="num">ROE<br>
+                            <input type="number" id="w-roe" value="${wRoe}" min="0" max="100" step="1" style="width:42px; font-size:0.8rem;"></th>
+                        <th class="num">PE<br>
+                            <input type="number" id="w-pe" value="${wPe}" min="0" max="100" step="1" style="width:42px; font-size:0.8rem;"></th>
+                        <th class="num">P/B<br>
+                            <input type="number" id="w-pb" value="${wPb}" min="0" max="100" step="1" style="width:42px; font-size:0.8rem;"></th>
+                        <th class="num">Div Yield<br>
+                            <input type="number" id="w-div" value="${wDiv}" min="0" max="100" step="1" style="width:42px; font-size:0.8rem;"></th>
                         <th class="num">Price</th>
                         <th class="num">Day %</th>
                         <th>Sparkline</th>
@@ -93,7 +96,7 @@ window.Tool12 = {
                     </tr>
                 </thead>
                 <tbody>
-                    ${tableRows || "<tr><td colspan='14'>No composite scores available.</td></tr>"}
+                    ${tableRows || "<tr><td colspan='14'>No qualifying stocks.</td></tr>"}
                 </tbody>
             </table>
 
@@ -115,20 +118,21 @@ window.Tool12 = {
             </div>
         `;
 
-        // Sparklines
+        // Sparklines (1-year in table)
         document.querySelectorAll("canvas.composite-spark").forEach(canvas => {
             try {
                 const prices = JSON.parse(canvas.dataset.prices || "[]");
-                this.drawSparkline(canvas, prices);
+                this.drawSparkline(canvas, prices, null, "growth");
                 canvas.addEventListener("click", () => {
-                    this.openSparkModal(canvas.dataset.symbol, canvas.dataset.name, prices);
+                    const fullPrices = rows.find(x => x.symbol === canvas.dataset.symbol)?.prices || [];
+                    this.openSparkModal(canvas.dataset.symbol, canvas.dataset.name, fullPrices);
                 });
             } catch (e) {
                 console.warn("Sparkline draw failed", e);
             }
         });
 
-        // Modal close
+        // Modal
         const modal = document.getElementById("spark-modal");
         document.getElementById("spark-modal-close").addEventListener("click", () => {
             modal.classList.remove("active");
@@ -141,7 +145,7 @@ window.Tool12 = {
             makeTableSortable(document.getElementById("screens-table"));
         }
 
-        // Select / deselect all
+        // Select all
         const selectAll = document.getElementById("select-all");
         if (selectAll) {
             selectAll.addEventListener("change", () => {
@@ -151,7 +155,7 @@ window.Tool12 = {
             });
         }
 
-        // Expand button
+        // Expand
         let expanded = false;
         document.getElementById("expand-btn")?.addEventListener("click", () => {
             expanded = !expanded;
@@ -159,13 +163,10 @@ window.Tool12 = {
             this.toggleExpand(rows, expanded);
         });
 
-        // Track! button
+        // Track!
         document.getElementById("add-to-tracker")?.addEventListener("click", async () => {
             const checked = [...document.querySelectorAll("#screens-table tbody input[type=checkbox]:checked")];
-            if (!checked.length) {
-                alert("No symbols selected");
-                return;
-            }
+            if (!checked.length) return;
             const notional = parseFloat(localStorage.getItem("notional") || "500");
             const stamp = parseFloat(localStorage.getItem("stampPct") || "0.5");
             let added = 0;
@@ -183,24 +184,29 @@ window.Tool12 = {
             alert(`Processed ${added} name(s)`);
         });
 
-        // Live weight updates
-        const weightInputs = ["w-base", "w-ta", "w-fund", "w-pers", "w-rec"];
-        const keyMap = {
-            "w-base": "weight_base",
-            "w-ta": "weight_ta",
-            "w-fund": "weight_fund",
-            "w-pers": "weight_persistence",
-            "w-rec": "weight_recovery"
-        };
+        // Screener dropdown (future)
+        document.getElementById("screener-select")?.addEventListener("change", (e) => {
+            this.screener = e.target.value;
+            this.show();
+        });
 
-        weightInputs.forEach(id => {
+        // Weight inputs (save to settings)
+        const weightMap = {
+            "w-rev": "fund_rev",
+            "w-margin": "fund_margin",
+            "w-roe": "fund_roe",
+            "w-pe": "fund_pe",
+            "w-pb": "fund_pb",
+            "w-div": "fund_div"
+        };
+        Object.keys(weightMap).forEach(id => {
             const el = document.getElementById(id);
             if (!el) return;
             el.addEventListener("change", async () => {
                 const payload = {};
-                weightInputs.forEach(i => {
-                    const input = document.getElementById(i);
-                    if (input) payload[keyMap[i]] = input.value;
+                Object.entries(weightMap).forEach(([inputId, key]) => {
+                    const input = document.getElementById(inputId);
+                    if (input) payload[key] = input.value;
                 });
                 try {
                     await fetch("/settings/save", {
@@ -210,7 +216,7 @@ window.Tool12 = {
                     });
                     this.show();
                 } catch (e) {
-                    console.warn("Weight update failed", e);
+                    console.warn("Weight save failed", e);
                 }
             });
         });
@@ -230,7 +236,7 @@ window.Tool12 = {
             const fmt = (v, dec = 1, suffix = "") =>
                 v != null ? Number(v).toFixed(dec) + suffix : "—";
 
-            const description = row.description || row.company_description || "No description available.";
+            const description = row.description || "No description available.";
 
             const detailRow = document.createElement("tr");
             detailRow.className = "detail-row";
@@ -259,145 +265,157 @@ window.Tool12 = {
                             </div>
                         </div>
                         <div style="width:600px; border-left:1px solid #333; padding:10px 14px; font-size:0.85rem; line-height:1.5; background:#111;">
-                            <div style="color:#7fdbff; font-weight:bold; margin-bottom:6px;">Company Description:</div>
-                            <div>${description}</div>
+                            <strong style="color:#7fdbff;">Company Description:</strong><br>
+                            ${description}
                         </div>
                     </div>
-                </td>`;
-
+                </td>
+            `;
             tr.after(detailRow);
         });
     },
 
-    openSparkModal(symbol, name, prices) {
-        const modal = document.getElementById("spark-modal");
-        document.getElementById("spark-modal-title").textContent = `${symbol} — ${name || ""}`;
-
-        // Store full series on the modal for period switching
-        modal.dataset.prices = JSON.stringify(prices);
-        modal.dataset.years = "1";
-
-        this.drawModalChart();
-        modal.classList.add("active");
-
-        // Period buttons
-        modal.querySelectorAll(".period-btn").forEach(btn => {
-            btn.classList.toggle("active", btn.dataset.years === "1");
-            btn.onclick = () => {
-                modal.dataset.years = btn.dataset.years;
-                modal.querySelectorAll(".period-btn").forEach(b => b.classList.remove("active"));
-                btn.classList.add("active");
-                this.drawModalChart();
-            };
-        });
-    },
-
-    drawModalChart() {
-        const modal = document.getElementById("spark-modal");
-        const canvas = document.getElementById("spark-modal-canvas");
-        const allPrices = JSON.parse(modal.dataset.prices || "[]");
-        const years = parseInt(modal.dataset.years || "1", 10);
-        const pointsNeeded = years * 252;
-
-        // Visible window
-        const startIdx = Math.max(0, allPrices.length - pointsNeeded);
-        const visible = allPrices.slice(startIdx);
-
-        // Draw using the full series for MA calculation, but only the visible slice for the price line
-        this.drawSparkline(canvas, visible, true, allPrices, startIdx);
-    },
-
-drawSparkline(canvas, values, large = false, fullSeries = null, offset = 0) {
-        if (!canvas || !values || values.length < 2) return;
+    drawSparkline(canvas, visiblePrices, fullPrices = null, screener = "growth") {
+        if (!visiblePrices || visiblePrices.length < 2) return;
         const ctx = canvas.getContext("2d");
-        const w = canvas.width = large ? 600 : (canvas.offsetWidth || 120);
-        const h = canvas.height = large ? 220 : (canvas.offsetHeight || 32);
+        const w = canvas.width;
+        const h = canvas.height;
         ctx.clearRect(0, 0, w, h);
 
-        const min = Math.min(...values);
-        const max = Math.max(...values);
+        const prices = fullPrices || visiblePrices;
+        const offset = fullPrices ? fullPrices.length - visiblePrices.length : 0;
+
+        const min = Math.min(...visiblePrices);
+        const max = Math.max(...visiblePrices);
         const range = max - min || 1;
-        const step = w / (values.length - 1);
-        const pad = large ? 16 : 3;
 
-        const toPoint = (v, i) => ({
-            x: i * step,
-            y: h - ((v - min) / range) * (h - pad * 2) - pad
-        });
+        const toX = (i) => (i / (visiblePrices.length - 1)) * w;
+        const toY = (p) => h - ((p - min) / range) * (h - 4) - 2;
 
-        const points = values.map((v, i) => toPoint(v, i));
-
-        // Use fullSeries for MA calculation when provided
-        const maSource = fullSeries || values;
-
-        const ma = (period) => {
-            const result = [];
-            for (let i = 0; i < maSource.length; i++) {
-                if (i < period - 1) {
-                    result.push(null);
-                } else {
-                    const slice = maSource.slice(i - period + 1, i + 1);
-                    result.push(slice.reduce((a, b) => a + b, 0) / period);
-                }
-            }
-            // Return only the portion that matches the visible window
-            return result.slice(offset, offset + values.length);
-        };
-
-        const drawMA = (maValues, color, width) => {
-            ctx.beginPath();
-            let started = false;
-            maValues.forEach((v, i) => {
-                if (v == null) return;
-                const p = toPoint(v, i);
-                if (!started) { ctx.moveTo(p.x, p.y); started = true; }
-                else ctx.lineTo(p.x, p.y);
-            });
-            ctx.strokeStyle = color;
-            ctx.lineWidth = width;
-            ctx.stroke();
-        };
-
-        if (values.length >= 50) drawMA(ma(50), large ? "#fbbf24" : "#fbbf2488", large ? 1.5 : 1);
-        if (values.length >= 200) drawMA(ma(200), large ? "#f87171" : "#f8717188", large ? 1.5 : 1);
-
+        // Price line
         ctx.beginPath();
-        ctx.moveTo(points[0].x, points[0].y);
-        points.forEach(p => ctx.lineTo(p.x, p.y));
-        ctx.strokeStyle = "#7fdbff";
-        ctx.lineWidth = large ? 2 : 1.2;
+        ctx.strokeStyle = visiblePrices[visiblePrices.length - 1] >= visiblePrices[0] ? "#4ade80" : "#f87171";
+        ctx.lineWidth = 1.5;
+        visiblePrices.forEach((p, i) => {
+            const x = toX(i);
+            const y = toY(p);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+        });
         ctx.stroke();
 
-        let bestHighIdx = 0, bestLowIdx = 0, maxDrawdown = 0;
-        for (let i = 0; i < values.length; i++) {
-            for (let j = i + 1; j < values.length; j++) {
-                const dd = (values[j] / values[i] - 1);
-                if (dd < maxDrawdown) {
-                    maxDrawdown = dd;
-                    bestHighIdx = i;
-                    bestLowIdx = j;
+        // 50 MA
+        if (prices.length >= 50) {
+            ctx.beginPath();
+            ctx.strokeStyle = "#60a5fa";
+            ctx.lineWidth = 1;
+            let started = false;
+            for (let i = 0; i < visiblePrices.length; i++) {
+                const fullIdx = offset + i;
+                if (fullIdx >= 49) {
+                    const slice = prices.slice(fullIdx - 49, fullIdx + 1);
+                    const ma = slice.reduce((a, b) => a + b, 0) / 50;
+                    const x = toX(i);
+                    const y = toY(ma);
+                    if (!started) { ctx.moveTo(x, y); started = true; }
+                    else ctx.lineTo(x, y);
+                }
+            }
+            ctx.stroke();
+        }
+
+        // 200 MA
+        if (prices.length >= 200) {
+            ctx.beginPath();
+            ctx.strokeStyle = "#fbbf24";
+            ctx.lineWidth = 1;
+            let started = false;
+            for (let i = 0; i < visiblePrices.length; i++) {
+                const fullIdx = offset + i;
+                if (fullIdx >= 199) {
+                    const slice = prices.slice(fullIdx - 199, fullIdx + 1);
+                    const ma = slice.reduce((a, b) => a + b, 0) / 200;
+                    const x = toX(i);
+                    const y = toY(ma);
+                    if (!started) { ctx.moveTo(x, y); started = true; }
+                    else ctx.lineTo(x, y);
+                }
+            }
+            ctx.stroke();
+        }
+
+        // Growth path: linear regression over last ~18 months
+        if (screener === "growth") {
+            const lookback = Math.min(prices.length, 378);
+            if (lookback >= 60) {
+                const slice = prices.slice(-lookback);
+                const n = slice.length;
+
+                let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0;
+                for (let i = 0; i < n; i++) {
+                    sumX += i;
+                    sumY += slice[i];
+                    sumXY += i * slice[i];
+                    sumXX += i * i;
+                }
+                const denom = n * sumXX - sumX * sumX;
+                if (denom !== 0) {
+                    const slope = (n * sumXY - sumX * sumY) / denom;
+                    const intercept = (sumY - slope * sumX) / n;
+
+                    if (slope > 0) {
+                        const startIdx = prices.length - lookback;
+                        ctx.beginPath();
+                        ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
+                        ctx.lineWidth = 1.2;
+                        ctx.setLineDash([5, 4]);
+
+                        let started = false;
+                        for (let i = 0; i < visiblePrices.length; i++) {
+                            const fullIdx = offset + i;
+                            if (fullIdx >= startIdx) {
+                                const regIdx = fullIdx - startIdx;
+                                const yVal = intercept + slope * regIdx;
+                                const x = toX(i);
+                                const y = toY(yVal);
+                                if (!started) { ctx.moveTo(x, y); started = true; }
+                                else ctx.lineTo(x, y);
+                            }
+                        }
+                        ctx.stroke();
+                        ctx.setLineDash([]);
+                    }
                 }
             }
         }
+    },
 
-        if (maxDrawdown < -0.05) {
-            const pathPoints = [points[bestHighIdx], points[bestLowIdx], points[values.length - 1]];
-            ctx.beginPath();
-            ctx.moveTo(pathPoints[0].x, pathPoints[0].y);
-            pathPoints.forEach(p => ctx.lineTo(p.x, p.y));
-            ctx.strokeStyle = "#ffffff";
-            ctx.lineWidth = large ? 2.5 : 1.5;
-            ctx.setLineDash(large ? [6, 4] : [3, 2]);
-            ctx.stroke();
-            ctx.setLineDash([]);
+    openSparkModal(symbol, name, fullPrices) {
+        const modal = document.getElementById("spark-modal");
+        const title = document.getElementById("spark-modal-title");
+        const canvas = document.getElementById("spark-modal-canvas");
+        title.textContent = `${symbol} — ${name}`;
+        modal.classList.add("active");
 
-            const radius = large ? 5 : 2.5;
-            pathPoints.forEach(p => {
-                ctx.beginPath();
-                ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
-                ctx.fillStyle = "#ffffff";
-                ctx.fill();
-            });
-        }
+        const draw = (years) => {
+            let visible;
+            if (years === 10) visible = fullPrices;
+            else if (years === 5) visible = fullPrices.slice(-1260);
+            else visible = fullPrices.slice(-252);
+
+            const ctx = canvas.getContext("2d");
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            this.drawSparkline(canvas, visible.length ? visible : [1, 1], fullPrices, "growth");
+        };
+
+        draw(1);
+        document.querySelectorAll(".period-btn").forEach(btn => {
+            btn.classList.toggle("active", btn.dataset.years === "1");
+            btn.onclick = () => {
+                document.querySelectorAll(".period-btn").forEach(b => b.classList.remove("active"));
+                btn.classList.add("active");
+                draw(parseInt(btn.dataset.years, 10));
+            };
+        });
     }
 };

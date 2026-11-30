@@ -1,19 +1,11 @@
 # scripts/calculate_recovery_score.py
 # NAME: Calculate Recovery Score
 # DESC: Computes a 0-100 Recovery score for every symbol and stores it.
-# DETAIL: Identifies Recovery Screen candidates using current Settings, scores them by bounce percentile (higher bounce = higher score). Non-candidates receive 0. Safe to re-run.
+# DETAIL: Identifies Recovery Screen candidates using current Settings, scores them by bounce percentile.
+#         Non-candidates receive 0. Market cap now read from technicals. Safe to re-run.
 # ALLOW_DELETE: 0
 # RUN: Tool2
 # CATEGORY: scores
-
-"""
-Calculate Recovery Score
-------------------------
-Produces a 0-100 recovery_score for every FTSE constituent.
-Candidates (those passing the Recovery Screen criteria) are scored
-by the percentile rank of their bounce from the post-high low.
-Non-candidates receive 0.
-"""
 
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -23,7 +15,6 @@ from collections import defaultdict
 DB_PATH = Path(__file__).parent.parent / "ape_stock.db"
 
 def get_setting(cur, key, default):
-    """Read a setting, returning the default if missing or invalid."""
     cur.execute("SELECT value FROM app_settings WHERE key = ?", (key,))
     row = cur.fetchone()
     if row and row[0] is not None:
@@ -38,13 +29,6 @@ def main():
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
 
-    # Ensure recovery_score column exists
-    try:
-        cur.execute("ALTER TABLE stock_scores ADD COLUMN recovery_score REAL")
-    except sqlite3.OperationalError:
-        pass
-
-    # Recovery parameters from Settings
     lookback_months = int(get_setting(cur, "rec_lookback_months", 12))
     min_drawdown = float(get_setting(cur, "rec_min_drawdown", 35))
     min_bounce = float(get_setting(cur, "rec_min_bounce", 15))
@@ -57,7 +41,6 @@ def main():
     print(f"Recovery params: lookback={lookback_months}m, drawdown>={min_drawdown}%, "
           f"bounce>={min_bounce}%, 50MA={require_50ma}, mcap>={min_mcap_m}m, price>={min_price_pence}p")
 
-    # Price history
     cur.execute("""
         SELECT symbol, date, close
         FROM daily_closes
@@ -68,12 +51,12 @@ def main():
     for r in cur.fetchall():
         by_sym[r["symbol"]].append((r["date"], float(r["close"])))
 
-    # Market caps
-    cur.execute("SELECT symbol, market_cap FROM index_quotes")
+    # Market cap now in technicals
+    cur.execute("SELECT symbol, market_cap FROM technicals")
     meta = {r["symbol"]: r["market_cap"] for r in cur.fetchall()}
 
     cutoff = (datetime.now() - timedelta(days=lookback_months * 30)).strftime("%Y-%m-%d")
-    candidates = []   # (symbol, bounce_pct)
+    candidates = []
 
     for sym, series in by_sym.items():
         if len(series) < 100:
@@ -116,20 +99,17 @@ def main():
 
     print(f"Found {len(candidates)} recovery candidates")
 
-    # Percentile score among candidates (higher bounce = higher score)
     if candidates:
         bounces = sorted([b for _, b in candidates])
         n = len(bounces)
 
         def to_score(bounce):
-            # percentile rank 0-100
             rank = sum(1 for b in bounces if b <= bounce)
             return round(100.0 * rank / n, 1)
     else:
         def to_score(_):
             return 0.0
 
-    # Build full score map (candidates get percentile, everyone else 0)
     score_map = {sym: to_score(bounce) for sym, bounce in candidates}
     all_symbols = set(by_sym.keys())
 

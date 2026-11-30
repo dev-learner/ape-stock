@@ -98,5 +98,9 @@ def main():
     for i, (sym, sc) in enumerate(scored[:10], 1):
         print(f"  {i:2}. {sym:<8} {sc}")
 
+def run_composite_update():
+    """Callable entry point for use from routes or background tasks."""
+    main()
+
 if __name__ == "__main__":
     main()

@@ -1,27 +1,13 @@
 # scripts/update_fundamentals.py
 # NAME: Update Fundamentals
-# DESC: Refreshes fundamental data for all FTSE constituents and appends a daily history snapshot.
-# DETAIL: Pulls key fundamental fields from Yahoo Finance for every symbol in index_constituents and upserts them into the fundamentals table. Also writes a dated row into fundamentals_history so changes can be tracked over time. Automatically run by the application when the data is stale. Safe to run manually. Does not delete existing history.
+# DESC: Refreshes pure fundamental data and appends a daily history snapshot.
+# DETAIL: Pulls sector, industry, PE, yields, margins, ROE etc. from Yahoo Finance.
+#         Writes pure fundamentals to fundamentals + fundamentals_history.
+#         Market cap, avg volume and beta are written to the technicals table.
+#         Safe to re-run.
 # ALLOW_DELETE: 0
 # RUN: Tool2
 # CATEGORY: scores
-
-"""
-Update Fundamentals
--------------------
-Fetches the latest fundamental snapshot for every FTSE 100 & FTSE 250
-constituent via yfinance and stores it in two places:
-
-1. fundamentals          – current snapshot (one row per symbol)
-2. fundamentals_history  – daily history (one row per symbol per day)
-
-Fields collected include sector, industry, market cap, PE ratios,
-dividend yield, margins, ROE, free cash flow, etc.
-
-The script is called automatically from app.py when the stored timestamp
-is older than the configured threshold. It can also be run manually from
-Tool 2.
-"""
 
 import sqlite3
 import time
@@ -41,37 +27,6 @@ def main():
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
 
-    # Ensure history table exists
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS fundamentals_history (
-            symbol TEXT NOT NULL,
-            date TEXT NOT NULL,
-            sector TEXT,
-            industry TEXT,
-            market_cap INTEGER,
-            avg_volume INTEGER,
-            pe_trailing REAL,
-            pe_forward REAL,
-            dividend_yield REAL,
-            shares_outstanding INTEGER,
-            fifty_two_week_high REAL,
-            fifty_two_week_low REAL,
-            beta REAL,
-            book_value REAL,
-            price_to_book REAL,
-            roe REAL,
-            profit_margin REAL,
-            operating_margin REAL,
-            revenue_growth REAL,
-            free_cashflow REAL,
-            current_ratio REAL,
-            ex_dividend_date TEXT,
-            earnings_date TEXT,
-            PRIMARY KEY (symbol, date)
-        )
-    """)
-    conn.commit()
-
     cur.execute("SELECT symbol FROM index_constituents")
     symbols = [r[0] for r in cur.fetchall()]
     print(f"Updating fundamentals for {len(symbols)} symbols...")
@@ -87,18 +42,14 @@ def main():
                 v = info.get(key)
                 return v if v is not None else default
 
-            data = {
+            # Pure fundamentals
+            fund_data = {
                 "sector": g("sector"),
                 "industry": g("industry"),
-                "market_cap": g("marketCap"),
-                "avg_volume": g("averageVolume"),
                 "pe_trailing": g("trailingPE"),
                 "pe_forward": g("forwardPE"),
                 "dividend_yield": g("dividendYield"),
                 "shares_outstanding": g("sharesOutstanding"),
-                "fifty_two_week_high": g("fiftyTwoWeekHigh"),
-                "fifty_two_week_low": g("fiftyTwoWeekLow"),
-                "beta": g("beta"),
                 "book_value": g("bookValue"),
                 "price_to_book": g("priceToBook"),
                 "roe": g("returnOnEquity"),
@@ -111,30 +62,27 @@ def main():
                 "earnings_date": None,
             }
 
-            # Upsert current snapshot
+            # Market-derived fields (go to technicals)
+            mcap = g("marketCap")
+            avg_vol = g("averageVolume")
+            beta = g("beta")
+
+            # Upsert pure fundamentals
             cur.execute("""
                 INSERT INTO fundamentals (
-                    symbol, sector, industry, market_cap, avg_volume,
+                    symbol, sector, industry,
                     pe_trailing, pe_forward, dividend_yield, shares_outstanding,
-                    fifty_two_week_high, fifty_two_week_low, beta, book_value,
-                    price_to_book, roe, profit_margin, operating_margin,
+                    book_value, price_to_book, roe, profit_margin, operating_margin,
                     revenue_growth, free_cashflow, current_ratio,
                     ex_dividend_date, earnings_date, updated
-                ) VALUES (
-                    ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
-                )
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(symbol) DO UPDATE SET
                     sector=excluded.sector,
                     industry=excluded.industry,
-                    market_cap=excluded.market_cap,
-                    avg_volume=excluded.avg_volume,
                     pe_trailing=excluded.pe_trailing,
                     pe_forward=excluded.pe_forward,
                     dividend_yield=excluded.dividend_yield,
                     shares_outstanding=excluded.shares_outstanding,
-                    fifty_two_week_high=excluded.fifty_two_week_high,
-                    fifty_two_week_low=excluded.fifty_two_week_low,
-                    beta=excluded.beta,
                     book_value=excluded.book_value,
                     price_to_book=excluded.price_to_book,
                     roe=excluded.roe,
@@ -148,36 +96,45 @@ def main():
                     updated=excluded.updated
             """, (
                 symbol,
-                data["sector"], data["industry"], data["market_cap"], data["avg_volume"],
-                data["pe_trailing"], data["pe_forward"], data["dividend_yield"], data["shares_outstanding"],
-                data["fifty_two_week_high"], data["fifty_two_week_low"], data["beta"], data["book_value"],
-                data["price_to_book"], data["roe"], data["profit_margin"], data["operating_margin"],
-                data["revenue_growth"], data["free_cashflow"], data["current_ratio"],
-                data["ex_dividend_date"], data["earnings_date"],
+                fund_data["sector"], fund_data["industry"],
+                fund_data["pe_trailing"], fund_data["pe_forward"], fund_data["dividend_yield"],
+                fund_data["shares_outstanding"], fund_data["book_value"], fund_data["price_to_book"],
+                fund_data["roe"], fund_data["profit_margin"], fund_data["operating_margin"],
+                fund_data["revenue_growth"], fund_data["free_cashflow"], fund_data["current_ratio"],
+                fund_data["ex_dividend_date"], fund_data["earnings_date"],
                 datetime.now(UK).isoformat()
             ))
 
-            # Append to daily history
+            # Append pure fundamentals to history
             cur.execute("""
                 INSERT OR REPLACE INTO fundamentals_history (
-                    symbol, date, sector, industry, market_cap, avg_volume,
+                    symbol, date, sector, industry,
                     pe_trailing, pe_forward, dividend_yield, shares_outstanding,
-                    fifty_two_week_high, fifty_two_week_low, beta, book_value,
-                    price_to_book, roe, profit_margin, operating_margin,
+                    book_value, price_to_book, roe, profit_margin, operating_margin,
                     revenue_growth, free_cashflow, current_ratio,
                     ex_dividend_date, earnings_date
-                ) VALUES (
-                    ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
-                )
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """, (
                 symbol, today,
-                data["sector"], data["industry"], data["market_cap"], data["avg_volume"],
-                data["pe_trailing"], data["pe_forward"], data["dividend_yield"], data["shares_outstanding"],
-                data["fifty_two_week_high"], data["fifty_two_week_low"], data["beta"], data["book_value"],
-                data["price_to_book"], data["roe"], data["profit_margin"], data["operating_margin"],
-                data["revenue_growth"], data["free_cashflow"], data["current_ratio"],
-                data["ex_dividend_date"], data["earnings_date"]
+                fund_data["sector"], fund_data["industry"],
+                fund_data["pe_trailing"], fund_data["pe_forward"], fund_data["dividend_yield"],
+                fund_data["shares_outstanding"], fund_data["book_value"], fund_data["price_to_book"],
+                fund_data["roe"], fund_data["profit_margin"], fund_data["operating_margin"],
+                fund_data["revenue_growth"], fund_data["free_cashflow"], fund_data["current_ratio"],
+                fund_data["ex_dividend_date"], fund_data["earnings_date"]
             ))
+
+            # Write market-derived fields to technicals
+            if mcap is not None or avg_vol is not None or beta is not None:
+                cur.execute("""
+                    INSERT INTO technicals (symbol, market_cap, avg_volume, beta, updated)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(symbol) DO UPDATE SET
+                        market_cap = COALESCE(excluded.market_cap, technicals.market_cap),
+                        avg_volume = COALESCE(excluded.avg_volume, technicals.avg_volume),
+                        beta = COALESCE(excluded.beta, technicals.beta),
+                        updated = excluded.updated
+                """, (symbol, mcap, avg_vol, beta, datetime.now(UK).isoformat()))
 
             updated += 1
             if i % 25 == 0:
@@ -188,7 +145,6 @@ def main():
         except Exception as e:
             print(f"  {symbol}: {e}")
 
-    # Record timestamp
     cur.execute("""
         INSERT INTO app_settings (key, value) VALUES ('fundamentals_updated', ?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value
