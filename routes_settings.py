@@ -16,6 +16,8 @@ def settings():
 def settings_save():
     """Persist settings from the frontend."""
     data = request.get_json(silent=True) or {}
+    print("SETTINGS SAVE RECEIVED:", data)          # ← add this line
+    print("Keys in data:", list(data.keys()))       # ← and this    
 
     # Tracker close target
     target = data.get("tracker_close_target")
@@ -43,9 +45,12 @@ def settings_save():
         "rec_require_50ma", "rec_min_mcap", "rec_min_price",
         # Weightings
         "weight_base", "weight_ta", "weight_fund",
-        "weight_persistence", "weight_recovery"
+        "weight_persistence", "weight_recovery",
+        # Growth screener internal weights
+        "fund_rev", "fund_margin", "fund_roe", "fund_pe", "fund_pb", "fund_div"
     ):
         if key in data and data[key] is not None:
+            print(f"SAVING {key} = {data[key]}")
             set_setting(key, str(data[key]))
 
     # If any weight changed, recalculate composite immediately
@@ -115,4 +120,10 @@ def settings_get():
         "weight_fund": get_setting("weight_fund", "25"),
         "weight_persistence": get_setting("weight_persistence", "10"),
         "weight_recovery": get_setting("weight_recovery", "10"),
+        "fund_rev": get_setting("fund_rev", "30"),
+        "fund_margin": get_setting("fund_margin", "25"),
+        "fund_roe": get_setting("fund_roe", "20"),
+        "fund_pe": get_setting("fund_pe", "15"),
+        "fund_pb": get_setting("fund_pb", "5"),
+        "fund_div": get_setting("fund_div", "5"),        
     })

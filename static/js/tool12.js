@@ -17,6 +17,7 @@ window.Tool12 = {
             ]);
             const data = await dataRes.json();
             const settings = settingsRes.ok ? await settingsRes.json() : {};
+            console.log("Settings received:", settings);   // temporary debug
             this.render(data.rows || [], settings);
         } catch (e) {
             container.innerHTML = `<div style="padding:16px; color:#f87171;">Failed to load screener: ${e}</div>`;
@@ -27,12 +28,12 @@ window.Tool12 = {
         const container = document.getElementById("results");
         const fmt = (v, dec = 1) => v != null ? Number(v).toFixed(dec) : "";
 
-        const wRev = settings.fund_rev ?? "30";
-        const wMargin = settings.fund_margin ?? "25";
-        const wRoe = settings.fund_roe ?? "20";
-        const wPe = settings.fund_pe ?? "15";
-        const wPb = settings.fund_pb ?? "5";
-        const wDiv = settings.fund_div ?? "5";
+        const wRev    = (settings.fund_rev    ?? settings["fund_rev"]    ?? "30").toString();
+        const wMargin = (settings.fund_margin ?? settings["fund_margin"] ?? "25").toString();
+        const wRoe    = (settings.fund_roe    ?? settings["fund_roe"]    ?? "20").toString();
+        const wPe     = (settings.fund_pe     ?? settings["fund_pe"]     ?? "15").toString();
+        const wPb     = (settings.fund_pb     ?? settings["fund_pb"]     ?? "5").toString();
+        const wDiv    = (settings.fund_div    ?? settings["fund_div"]    ?? "5").toString();
 
         const tableRows = rows.map(r => `
             <tr>
@@ -214,7 +215,8 @@ window.Tool12 = {
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify(payload)
                     });
-                    this.show();
+                    this.show();   
+                    console.log("Saved weights:", payload);
                 } catch (e) {
                     console.warn("Weight save failed", e);
                 }
