@@ -47,7 +47,9 @@ def settings_save():
         "weight_base", "weight_ta", "weight_fund",
         "weight_persistence", "weight_recovery",
         # Growth screener internal weights
-        "fund_rev", "fund_margin", "fund_roe", "fund_pe", "fund_pb", "fund_div"
+        "fund_rev", "fund_margin", "fund_roe", "fund_pe", "fund_pb", "fund_div",
+        # ApeStocks thresholds
+        "ape_price", "ape_3m", "ape_6m", "ape_50ma", "ape_200ma", "ape_52w"
     ):
         if key in data and data[key] is not None:
             print(f"SAVING {key} = {data[key]}")
@@ -125,5 +127,11 @@ def settings_get():
         "fund_roe": get_setting("fund_roe", "20"),
         "fund_pe": get_setting("fund_pe", "15"),
         "fund_pb": get_setting("fund_pb", "5"),
-        "fund_div": get_setting("fund_div", "5"),        
+        "fund_div": get_setting("fund_div", "5"),
+        "ape_price": get_setting("ape_price", "0"),
+        "ape_3m": get_setting("ape_3m", "20"),
+        "ape_6m": get_setting("ape_6m", "20"),
+        "ape_50ma": get_setting("ape_50ma", "20"),
+        "ape_200ma": get_setting("ape_200ma", "15"),
+        "ape_52w": get_setting("ape_52w", "10"),        "ape_mcap": get_setting("ape_mcap", "1000"),   # millions
     })

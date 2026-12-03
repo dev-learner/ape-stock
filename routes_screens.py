@@ -1,8 +1,10 @@
 # routes_screens.py
 # Tool 12 — Screeners
-# - /screens/composite  → full universe ordered by composite_score + 1-year prices
-# - /screens/recovery   → Recovery Screen (used by Tool 4 & Tool 6)
-# v2 schema: sector from fundamentals, TA fields from technicals.
+# - /screens/composite
+# - /screens/growth
+# - /screens/recovery
+# - /screens/apestocks   ← new pure threshold screener
+# v2 schema.
 
 from datetime import datetime, timedelta
 from collections import defaultdict
@@ -382,4 +384,111 @@ def recovery_screen():
         "screen": "recovery",
         "count": len(candidates),
         "rows": candidates
+    })
+
+@bp.route("/screens/apestocks")
+def apestocks_screen():
+    """ApeStocks screener.
+    Excludes:
+      - price > ape_price (if ape_price > 0)
+      - ret_3m < ape_3m
+      - ret_6m < ape_6m
+    Default sort: ret_3m DESC.
+    Respects listLimit.
+    """
+    conn = get_db()
+    cur = conn.cursor()
+
+    def get_float(key, default=0.0):
+        try:
+            return float(get_setting(key, default))
+        except (TypeError, ValueError):
+            return float(default)
+
+    max_price = get_float("ape_price", 0)
+    min_3m    = get_float("ape_3m", 20)
+    min_6m    = get_float("ape_6m", 20)
+
+    limit_raw = get_setting("listLimit", "25")
+    limit = None
+    if limit_raw and str(limit_raw).lower() != "all":
+        try:
+            limit = int(limit_raw)
+            if limit <= 0:
+                limit = None
+        except (TypeError, ValueError):
+            limit = None
+
+    filters = ["q.symbol IS NOT NULL"]
+    params = []
+
+    if max_price > 0:
+        filters.append("(q.price IS NULL OR q.price <= ?)")
+        params.append(max_price)
+
+    filters.append("(t.ret_3m IS NULL OR t.ret_3m >= ?)")
+    params.append(min_3m)
+
+    filters.append("(t.ret_6m IS NULL OR t.ret_6m >= ?)")
+    params.append(min_6m)
+
+    where_sql = " AND ".join(filters)
+
+    cur.execute(f"""
+        SELECT
+            q.symbol,
+            q.name,
+            f.sector,
+            q.price,
+            q.change_pct,
+            t.ret_3m,
+            t.ret_6m,
+            t.pct_from_50ma,
+            t.pct_from_200ma,
+            t.dist_52w_high,
+            t.market_cap,
+            t.vol_20d,
+            f.pe_trailing,
+            f.pe_forward,
+            f.price_to_book,
+            f.dividend_yield,
+            f.roe,
+            f.profit_margin,
+            f.revenue_growth,
+            cd.description
+        FROM index_quotes q
+        LEFT JOIN fundamentals f ON f.symbol = q.symbol
+        LEFT JOIN technicals t ON t.symbol = q.symbol
+        LEFT JOIN company_descriptions cd ON cd.symbol = q.symbol
+        WHERE {where_sql}
+        ORDER BY t.ret_3m DESC NULLS LAST
+    """, params)
+
+    rows = [dict(r) for r in cur.fetchall()]
+
+    if limit is not None:
+        rows = rows[:limit]
+
+    # Attach price history for sparklines
+    if rows:
+        symbols = [r["symbol"] for r in rows]
+        placeholders = ",".join("?" * len(symbols))
+        cur.execute(f"""
+            SELECT symbol, date, close
+            FROM daily_closes
+            WHERE close IS NOT NULL AND symbol IN ({placeholders})
+            ORDER BY symbol, date
+        """, symbols)
+        by_sym = defaultdict(list)
+        for row in cur.fetchall():
+            by_sym[row["symbol"]].append(float(row["close"]))
+        for r in rows:
+            series = by_sym.get(r["symbol"], [])
+            r["prices"] = series[-2520:] if series else []
+
+    conn.close()
+    return jsonify({
+        "screen": "apestocks",
+        "count": len(rows),
+        "rows": rows
     })

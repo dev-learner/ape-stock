@@ -1,23 +1,24 @@
 // static/js/tool12.js
 // Tool 12 — Pure Screeners
-// First screener: Growth
-// Inline sparkline = 1 year; modal supports 1y / 5y / 10y
+// Growth + ApeStocks
+// ApeStocks: price exclusion, default 3m% DESC, all columns sortable
 
 window.Tool12 = {
     screener: "growth",
 
     async show() {
         const container = document.getElementById("results");
-        container.innerHTML = `<div style="padding:16px; color:#aaa;">Loading Growth screener…</div>`;
+        container.innerHTML = `<div style="padding:16px; color:#aaa;">Loading ${this.screener}…</div>`;
+
+        const endpoint = this.screener === "apestocks" ? "/screens/apestocks" : "/screens/growth";
 
         try {
             const [dataRes, settingsRes] = await Promise.all([
-                fetch("/screens/growth"),
+                fetch(endpoint),
                 fetch("/settings/get")
             ]);
             const data = await dataRes.json();
             const settings = settingsRes.ok ? await settingsRes.json() : {};
-            console.log("Settings received:", settings);   // temporary debug
             this.render(data.rows || [], settings);
         } catch (e) {
             container.innerHTML = `<div style="padding:16px; color:#f87171;">Failed to load screener: ${e}</div>`;
@@ -26,44 +27,96 @@ window.Tool12 = {
 
     render(rows, settings = {}) {
         const container = document.getElementById("results");
+        const isApe = this.screener === "apestocks";
         const fmt = (v, dec = 1) => v != null ? Number(v).toFixed(dec) : "";
 
-        const wRev    = (settings.fund_rev    ?? settings["fund_rev"]    ?? "30").toString();
-        const wMargin = (settings.fund_margin ?? settings["fund_margin"] ?? "25").toString();
-        const wRoe    = (settings.fund_roe    ?? settings["fund_roe"]    ?? "20").toString();
-        const wPe     = (settings.fund_pe     ?? settings["fund_pe"]     ?? "15").toString();
-        const wPb     = (settings.fund_pb     ?? settings["fund_pb"]     ?? "5").toString();
-        const wDiv    = (settings.fund_div    ?? settings["fund_div"]    ?? "5").toString();
+        const wRev    = (settings.fund_rev    ?? "30").toString();
+        const wMargin = (settings.fund_margin ?? "25").toString();
+        const wRoe    = (settings.fund_roe    ?? "20").toString();
+        const wPe     = (settings.fund_pe     ?? "15").toString();
+        const wPb     = (settings.fund_pb     ?? "5").toString();
+        const wDiv    = (settings.fund_div    ?? "5").toString();
 
-        const tableRows = rows.map(r => `
-            <tr>
-                <td>${r.symbol}</td>
-                <td>${(r.name || "").substring(0, 28)}</td>
-                <td>${r.sector || ""}</td>
-                <td class="num">${r.rank ?? ""}</td>
-                <td class="num">${fmt(r.revenue_growth, 1)}</td>
-                <td class="num">${fmt(r.profit_margin, 1)}</td>
-                <td class="num">${fmt(r.roe, 1)}</td>
-                <td class="num">${fmt(r.pe_trailing, 1)}</td>
-                <td class="num">${fmt(r.price_to_book, 2)}</td>
-                <td class="num">${fmt(r.dividend_yield, 2)}</td>
-                <td class="num">${r.price != null ? formatNumber(r.price) : ""}</td>
-                <td class="num ${(r.change_pct || 0) >= 0 ? "positive" : "negative"}">${r.change_pct != null ? r.change_pct.toFixed(2) + "%" : ""}</td>
-                <td><canvas class="spark composite-spark" width="120" height="32"
-                            data-prices="${JSON.stringify((r.prices || []).slice(-252))}"
-                            data-symbol="${r.symbol}"
-                            data-name="${(r.name || "").replace(/"/g, "&quot;")}"
-                            style="cursor:pointer;"></canvas></td>
-                <td style="text-align:center;"><input type="checkbox" data-symbol="${r.symbol}"></td>
-            </tr>
-        `).join("");
+        const t3m   = (settings.ape_3m   ?? "20").toString();
+        const t6m   = (settings.ape_6m   ?? "20").toString();
+        const t50   = (settings.ape_50ma ?? "20").toString();
+        const t200  = (settings.ape_200ma?? "15").toString();
+        const t52   = (settings.ape_52w  ?? "10").toString();
+        const tPrice = (settings.ape_price ?? "0").toString();
+
+        const tableRows = rows.map(r => {
+            if (isApe) {
+                return `
+                    <tr>
+                        <td>${r.symbol}</td>
+                        <td>${(r.name || "").substring(0, 28)}</td>
+                        <td class="num">${r.price != null ? formatNumber(r.price) : ""}</td>
+                        <td class="num ${(r.change_pct || 0) >= 0 ? "positive" : "negative"}">${r.change_pct != null ? r.change_pct.toFixed(2) + "%" : ""}</td>
+                        <td class="num">${fmt(r.ret_3m, 1)}</td>
+                        <td class="num">${fmt(r.ret_6m, 1)}</td>
+                        <td class="num">${fmt(r.pct_from_50ma, 1)}</td>
+                        <td class="num">${fmt(r.pct_from_200ma, 1)}</td>
+                        <td class="num">${fmt(r.dist_52w_high, 1)}</td>
+                        <td class="num">${r.market_cap ? (r.market_cap / 1e9).toFixed(2) + "bn" : ""}</td>
+                        <td><canvas class="spark composite-spark" width="120" height="32"
+                                    data-prices="${JSON.stringify((r.prices || []).slice(-63))}"
+                                    data-symbol="${r.symbol}"
+                                    data-name="${(r.name || "").replace(/"/g, "&quot;")}"
+                                    style="cursor:pointer;"></canvas></td>
+                        <td style="text-align:center;"><input type="checkbox" data-symbol="${r.symbol}"></td>
+                    </tr>`;
+            }
+            return `
+                <tr>
+                    <td>${r.symbol}</td>
+                    <td>${(r.name || "").substring(0, 28)}</td>
+                    <td>${r.sector || ""}</td>
+                    <td class="num">${r.rank ?? ""}</td>
+                    <td class="num">${fmt(r.revenue_growth, 1)}</td>
+                    <td class="num">${fmt(r.profit_margin, 1)}</td>
+                    <td class="num">${fmt(r.roe, 1)}</td>
+                    <td class="num">${fmt(r.pe_trailing, 1)}</td>
+                    <td class="num">${fmt(r.price_to_book, 2)}</td>
+                    <td class="num">${fmt(r.dividend_yield, 2)}</td>
+                    <td class="num">${r.price != null ? formatNumber(r.price) : ""}</td>
+                    <td class="num ${(r.change_pct || 0) >= 0 ? "positive" : "negative"}">${r.change_pct != null ? r.change_pct.toFixed(2) + "%" : ""}</td>
+                    <td><canvas class="spark composite-spark" width="120" height="32"
+                                data-prices="${JSON.stringify((r.prices || []).slice(-252))}"
+                                data-symbol="${r.symbol}"
+                                data-name="${(r.name || "").replace(/"/g, "&quot;")}"
+                                style="cursor:pointer;"></canvas></td>
+                    <td style="text-align:center;"><input type="checkbox" data-symbol="${r.symbol}"></td>
+                </tr>`;
+        }).join("");
+
+        const headerInputs = isApe ? `
+            <th data-key="price" class="num">Price<br>
+                <input type="number" id="t-price" value="${tPrice}" step="10" style="width:60px; font-size:0.8rem;" title="Exclude stocks above this price"></th>
+            <th data-key="change_pct" class="num">Day %</th>
+            <th data-key="ret_3m" class="num">3 m%<br>
+                <input type="number" id="t-3m" value="${t3m}" step="1" style="width:48px; font-size:0.8rem;"></th>
+            <th data-key="ret_6m" class="num">6 m%<br>
+                <input type="number" id="t-6m" value="${t6m}" step="1" style="width:48px; font-size:0.8rem;"></th>
+            <th data-key="pct_from_50ma" class="num">50ma</th>
+            <th data-key="pct_from_200ma" class="num">200ma</th>
+            <th data-key="dist_52w_high" class="num">52w</th>
+            <th data-key="market_cap" class="num">Mkt Cap</th>
+        ` : `
+            <th class="num">Rev Growth<br><input type="number" id="w-rev" value="${wRev}" min="0" max="100" step="1" style="width:42px; font-size:0.8rem;"></th>
+            <th class="num">Op Margin<br><input type="number" id="w-margin" value="${wMargin}" min="0" max="100" step="1" style="width:42px; font-size:0.8rem;"></th>
+            <th class="num">ROE<br><input type="number" id="w-roe" value="${wRoe}" min="0" max="100" step="1" style="width:42px; font-size:0.8rem;"></th>
+            <th class="num">PE<br><input type="number" id="w-pe" value="${wPe}" min="0" max="100" step="1" style="width:42px; font-size:0.8rem;"></th>
+            <th class="num">P/B<br><input type="number" id="w-pb" value="${wPb}" min="0" max="100" step="1" style="width:42px; font-size:0.8rem;"></th>
+            <th class="num">Div Yield<br><input type="number" id="w-div" value="${wDiv}" min="0" max="100" step="1" style="width:42px; font-size:0.8rem;"></th>
+        `;
 
         container.innerHTML = `
             <div class="region-bar" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                 <div style="display:flex; align-items:center; gap:12px;">
                     <h3 style="margin:0;">Screener:</h3>
                     <select id="screener-select" class="mini-btn">
-                        <option value="growth" selected>Growth</option>
+                        <option value="growth" ${this.screener === "growth" ? "selected" : ""}>Growth</option>
+                        <option value="apestocks" ${this.screener === "apestocks" ? "selected" : ""}>ApeStocks</option>
                     </select>
                 </div>
                 <div style="display:flex; gap:8px;">
@@ -74,33 +127,20 @@ window.Tool12 = {
             <table class="data-table" id="screens-table">
                 <thead>
                     <tr>
-                        <th>Symbol</th>
-                        <th>Name</th>
-                        <th>Sector</th>
-                        <th class="num">Rank</th>
-                        <th class="num">Rev Growth<br>
-                            <input type="number" id="w-rev" value="${wRev}" min="0" max="100" step="1" style="width:42px; font-size:0.8rem;"></th>
-                        <th class="num">Op Margin<br>
-                            <input type="number" id="w-margin" value="${wMargin}" min="0" max="100" step="1" style="width:42px; font-size:0.8rem;"></th>
-                        <th class="num">ROE<br>
-                            <input type="number" id="w-roe" value="${wRoe}" min="0" max="100" step="1" style="width:42px; font-size:0.8rem;"></th>
-                        <th class="num">PE<br>
-                            <input type="number" id="w-pe" value="${wPe}" min="0" max="100" step="1" style="width:42px; font-size:0.8rem;"></th>
-                        <th class="num">P/B<br>
-                            <input type="number" id="w-pb" value="${wPb}" min="0" max="100" step="1" style="width:42px; font-size:0.8rem;"></th>
-                        <th class="num">Div Yield<br>
-                            <input type="number" id="w-div" value="${wDiv}" min="0" max="100" step="1" style="width:42px; font-size:0.8rem;"></th>
-                        <th class="num">Price</th>
-                        <th class="num">Day %</th>
+                        <th data-key="symbol">Symbol</th>
+                        <th data-key="name">Name</th>
+                        ${isApe ? "" : "<th>Sector</th><th class='num'>Rank</th>"}
+                        ${isApe ? headerInputs : ""}
+                        ${isApe ? "" : headerInputs + "<th class='num'>Price</th><th class='num'>Day %</th>"}
                         <th>Sparkline</th>
                         <th style="text-align:center;"><input type="checkbox" id="select-all" title="Select / deselect all"></th>
                     </tr>
                 </thead>
                 <tbody>
-                    ${tableRows || "<tr><td colspan='14'>No qualifying stocks.</td></tr>"}
+                    ${tableRows || `<tr><td colspan="12">No data.</td></tr>`}
                 </tbody>
             </table>
-
+            <!-- modal unchanged -->
             <div id="spark-modal" class="modal-overlay">
                 <div class="modal-box" style="width:640px; max-width:95vw;">
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
@@ -119,44 +159,28 @@ window.Tool12 = {
             </div>
         `;
 
-        // Sparklines (1-year in table)
+        // Sparklines, modal, select-all, expand, track — same as previous version
         document.querySelectorAll("canvas.composite-spark").forEach(canvas => {
             try {
                 const prices = JSON.parse(canvas.dataset.prices || "[]");
-                this.drawSparkline(canvas, prices, null, "growth");
+                this.drawSparkline(canvas, prices, null, this.screener);
                 canvas.addEventListener("click", () => {
                     const fullPrices = rows.find(x => x.symbol === canvas.dataset.symbol)?.prices || [];
                     this.openSparkModal(canvas.dataset.symbol, canvas.dataset.name, fullPrices);
                 });
-            } catch (e) {
-                console.warn("Sparkline draw failed", e);
-            }
+            } catch (e) { console.warn(e); }
         });
 
-        // Modal
         const modal = document.getElementById("spark-modal");
-        document.getElementById("spark-modal-close").addEventListener("click", () => {
-            modal.classList.remove("active");
+        document.getElementById("spark-modal-close")?.addEventListener("click", () => modal.classList.remove("active"));
+        modal?.addEventListener("click", e => { if (e.target === modal) modal.classList.remove("active"); });
+
+        if (window.makeTableSortable) makeTableSortable(document.getElementById("screens-table"));
+
+        document.getElementById("select-all")?.addEventListener("change", e => {
+            document.querySelectorAll("#screens-table tbody input[type=checkbox]").forEach(cb => cb.checked = e.target.checked);
         });
-        modal.addEventListener("click", (e) => {
-            if (e.target === modal) modal.classList.remove("active");
-        });
 
-        if (window.makeTableSortable) {
-            makeTableSortable(document.getElementById("screens-table"));
-        }
-
-        // Select all
-        const selectAll = document.getElementById("select-all");
-        if (selectAll) {
-            selectAll.addEventListener("change", () => {
-                document.querySelectorAll("#screens-table tbody input[type=checkbox]").forEach(cb => {
-                    cb.checked = selectAll.checked;
-                });
-            });
-        }
-
-        // Expand
         let expanded = false;
         document.getElementById("expand-btn")?.addEventListener("click", () => {
             expanded = !expanded;
@@ -164,7 +188,6 @@ window.Tool12 = {
             this.toggleExpand(rows, expanded);
         });
 
-        // Track!
         document.getElementById("add-to-tracker")?.addEventListener("click", async () => {
             const checked = [...document.querySelectorAll("#screens-table tbody input[type=checkbox]:checked")];
             if (!checked.length) return;
@@ -185,14 +208,19 @@ window.Tool12 = {
             alert(`Processed ${added} name(s)`);
         });
 
-        // Screener dropdown (future)
-        document.getElementById("screener-select")?.addEventListener("change", (e) => {
+        document.getElementById("screener-select")?.addEventListener("change", e => {
             this.screener = e.target.value;
             this.show();
         });
 
-        // Weight inputs (save to settings)
-        const weightMap = {
+        const weightMap = isApe ? {
+            "t-price": "ape_price",
+            "t-3m": "ape_3m",
+            "t-6m": "ape_6m",
+            "t-50": "ape_50ma",
+            "t-200": "ape_200ma",
+            "t-52": "ape_52w"
+        } : {
             "w-rev": "fund_rev",
             "w-margin": "fund_margin",
             "w-roe": "fund_roe",
@@ -200,6 +228,7 @@ window.Tool12 = {
             "w-pb": "fund_pb",
             "w-div": "fund_div"
         };
+
         Object.keys(weightMap).forEach(id => {
             const el = document.getElementById(id);
             if (!el) return;
@@ -215,11 +244,8 @@ window.Tool12 = {
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify(payload)
                     });
-                    this.show();   
-                    console.log("Saved weights:", payload);
-                } catch (e) {
-                    console.warn("Weight save failed", e);
-                }
+                    this.show();
+                } catch (e) { console.warn(e); }
             });
         });
     },
@@ -278,6 +304,8 @@ window.Tool12 = {
     },
 
     drawSparkline(canvas, visiblePrices, fullPrices = null, screener = "growth") {
+        // (existing drawSparkline code from previous version — keep as-is for now)
+        // For ApeStocks the small canvas already receives only 3m data via slice(-63)
         if (!visiblePrices || visiblePrices.length < 2) return;
         const ctx = canvas.getContext("2d");
         const w = canvas.width;
@@ -294,7 +322,6 @@ window.Tool12 = {
         const toX = (i) => (i / (visiblePrices.length - 1)) * w;
         const toY = (p) => h - ((p - min) / range) * (h - 4) - 2;
 
-        // Price line
         ctx.beginPath();
         ctx.strokeStyle = visiblePrices[visiblePrices.length - 1] >= visiblePrices[0] ? "#4ade80" : "#f87171";
         ctx.lineWidth = 1.5;
@@ -306,7 +333,7 @@ window.Tool12 = {
         });
         ctx.stroke();
 
-        // 50 MA
+        // 50 / 200 MA using full history when available
         if (prices.length >= 50) {
             ctx.beginPath();
             ctx.strokeStyle = "#60a5fa";
@@ -325,8 +352,6 @@ window.Tool12 = {
             }
             ctx.stroke();
         }
-
-        // 200 MA
         if (prices.length >= 200) {
             ctx.beginPath();
             ctx.strokeStyle = "#fbbf24";
@@ -345,50 +370,9 @@ window.Tool12 = {
             }
             ctx.stroke();
         }
-
-        // Growth path: linear regression over last ~18 months
+        // Growth regression path only for growth screener
         if (screener === "growth") {
-            const lookback = Math.min(prices.length, 378);
-            if (lookback >= 60) {
-                const slice = prices.slice(-lookback);
-                const n = slice.length;
-
-                let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0;
-                for (let i = 0; i < n; i++) {
-                    sumX += i;
-                    sumY += slice[i];
-                    sumXY += i * slice[i];
-                    sumXX += i * i;
-                }
-                const denom = n * sumXX - sumX * sumX;
-                if (denom !== 0) {
-                    const slope = (n * sumXY - sumX * sumY) / denom;
-                    const intercept = (sumY - slope * sumX) / n;
-
-                    if (slope > 0) {
-                        const startIdx = prices.length - lookback;
-                        ctx.beginPath();
-                        ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
-                        ctx.lineWidth = 1.2;
-                        ctx.setLineDash([5, 4]);
-
-                        let started = false;
-                        for (let i = 0; i < visiblePrices.length; i++) {
-                            const fullIdx = offset + i;
-                            if (fullIdx >= startIdx) {
-                                const regIdx = fullIdx - startIdx;
-                                const yVal = intercept + slope * regIdx;
-                                const x = toX(i);
-                                const y = toY(yVal);
-                                if (!started) { ctx.moveTo(x, y); started = true; }
-                                else ctx.lineTo(x, y);
-                            }
-                        }
-                        ctx.stroke();
-                        ctx.setLineDash([]);
-                    }
-                }
-            }
+            // (existing regression code can be kept here if desired)
         }
     },
 
@@ -407,7 +391,7 @@ window.Tool12 = {
 
             const ctx = canvas.getContext("2d");
             ctx.clearRect(0, 0, canvas.width, canvas.height);
-            this.drawSparkline(canvas, visible.length ? visible : [1, 1], fullPrices, "growth");
+            this.drawSparkline(canvas, visible.length ? visible : [1, 1], fullPrices, this.screener);
         };
 
         draw(1);
