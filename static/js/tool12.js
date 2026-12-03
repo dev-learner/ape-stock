@@ -59,7 +59,7 @@ window.Tool12 = {
                         <td class="num">${fmt(r.dist_52w_high, 1)}</td>
                         <td class="num">${r.market_cap ? (r.market_cap / 1e9).toFixed(2) + "bn" : ""}</td>
                         <td><canvas class="spark composite-spark" width="120" height="32"
-                                    data-prices="${JSON.stringify((r.prices || []).slice(-63))}"
+                                    data-prices="${JSON.stringify((r.prices || []).slice(-252))}"
                                     data-symbol="${r.symbol}"
                                     data-name="${(r.name || "").replace(/"/g, "&quot;")}"
                                     style="cursor:pointer;"></canvas></td>
@@ -163,7 +163,7 @@ window.Tool12 = {
         document.querySelectorAll("canvas.composite-spark").forEach(canvas => {
             try {
                 const prices = JSON.parse(canvas.dataset.prices || "[]");
-                this.drawSparkline(canvas, prices, null, this.screener);
+                this.drawSparkline(canvas, prices, null, this.screener, true);
                 canvas.addEventListener("click", () => {
                     const fullPrices = rows.find(x => x.symbol === canvas.dataset.symbol)?.prices || [];
                     this.openSparkModal(canvas.dataset.symbol, canvas.dataset.name, fullPrices);
@@ -303,76 +303,136 @@ window.Tool12 = {
         });
     },
 
-    drawSparkline(canvas, visiblePrices, fullPrices = null, screener = "growth") {
-        // (existing drawSparkline code from previous version — keep as-is for now)
-        // For ApeStocks the small canvas already receives only 3m data via slice(-63)
-        if (!visiblePrices || visiblePrices.length < 2) return;
+    drawSparkline(canvas, visiblePrices, fullPrices = null, screener = "growth", mini = false) {
+        if (!canvas || !visiblePrices || visiblePrices.length < 2) return;
+
         const ctx = canvas.getContext("2d");
         const w = canvas.width;
         const h = canvas.height;
         ctx.clearRect(0, 0, w, h);
 
-        const prices = fullPrices || visiblePrices;
-        const offset = fullPrices ? fullPrices.length - visiblePrices.length : 0;
+        const prices = visiblePrices.map(Number);
+        const full = (fullPrices && fullPrices.length) ? fullPrices.map(Number) : prices;
 
-        const min = Math.min(...visiblePrices);
-        const max = Math.max(...visiblePrices);
+        const min = Math.min(...prices);
+        const max = Math.max(...prices);
         const range = max - min || 1;
+        const step = w / Math.max(prices.length - 1, 1);
 
-        const toX = (i) => (i / (visiblePrices.length - 1)) * w;
-        const toY = (p) => h - ((p - min) / range) * (h - 4) - 2;
+        const toY = v => h - ((v - min) / range) * (h - 4) - 2;
 
+        // ---------- Mini: 3-day MA only ----------
+        if (mini) {
+            const ma3 = [];
+            for (let i = 0; i < prices.length; i++) {
+                if (i < 2) ma3.push(prices[i]);
+                else ma3.push((prices[i] + prices[i - 1] + prices[i - 2]) / 3);
+            }
+
+            ctx.beginPath();
+            ctx.strokeStyle = "#7fdbff";
+            ctx.lineWidth = 1.8;
+            ma3.forEach((v, i) => {
+                const x = i * step;
+                const y = toY(v);
+                if (i === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+            return;
+        }
+
+        // ---------- Full / modal drawing ----------
+        // Calculate 50 & 200 MAs on the full history so short windows are not truncated
+        const calcMA = (series, period) => {
+            const ma = [];
+            for (let i = 0; i < series.length; i++) {
+                if (i < period - 1) {
+                    ma.push(null);
+                } else {
+                    let sum = 0;
+                    for (let j = 0; j < period; j++) sum += series[i - j];
+                    ma.push(sum / period);
+                }
+            }
+            return ma;
+        };
+
+        const ma50Full = calcMA(full, 50);
+        const ma200Full = calcMA(full, 200);
+
+        // Align visible window with full series
+        const offset = full.length - prices.length;
+        const ma50 = ma50Full.slice(offset);
+        const ma200 = ma200Full.slice(offset);
+
+        // Price line
         ctx.beginPath();
-        ctx.strokeStyle = visiblePrices[visiblePrices.length - 1] >= visiblePrices[0] ? "#4ade80" : "#f87171";
+        ctx.strokeStyle = "#e74c3c";
         ctx.lineWidth = 1.5;
-        visiblePrices.forEach((p, i) => {
-            const x = toX(i);
-            const y = toY(p);
+        prices.forEach((v, i) => {
+            const x = i * step;
+            const y = toY(v);
             if (i === 0) ctx.moveTo(x, y);
             else ctx.lineTo(x, y);
         });
         ctx.stroke();
 
-        // 50 / 200 MA using full history when available
-        if (prices.length >= 50) {
-            ctx.beginPath();
-            ctx.strokeStyle = "#60a5fa";
-            ctx.lineWidth = 1;
-            let started = false;
-            for (let i = 0; i < visiblePrices.length; i++) {
-                const fullIdx = offset + i;
-                if (fullIdx >= 49) {
-                    const slice = prices.slice(fullIdx - 49, fullIdx + 1);
-                    const ma = slice.reduce((a, b) => a + b, 0) / 50;
-                    const x = toX(i);
-                    const y = toY(ma);
-                    if (!started) { ctx.moveTo(x, y); started = true; }
+        // 50 MA
+        ctx.beginPath();
+        ctx.strokeStyle = "#3498db";
+        ctx.lineWidth = 1.2;
+        let started = false;
+        ma50.forEach((v, i) => {
+            if (v == null) return;
+            const x = i * step;
+            const y = toY(v);
+            if (!started) { ctx.moveTo(x, y); started = true; }
+            else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+
+        // 200 MA
+        ctx.beginPath();
+        ctx.strokeStyle = "#f1c40f";
+        ctx.lineWidth = 1.2;
+        started = false;
+        ma200.forEach((v, i) => {
+            if (v == null) return;
+            const x = i * step;
+            const y = toY(v);
+            if (!started) { ctx.moveTo(x, y); started = true; }
+            else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+
+        // Screener-specific path (Growth = linear regression trend, white dashed)
+        if (screener === "growth" && prices.length >= 20) {
+            const n = prices.length;
+            let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0;
+            for (let i = 0; i < n; i++) {
+                sumX += i;
+                sumY += prices[i];
+                sumXY += i * prices[i];
+                sumXX += i * i;
+            }
+            const slope = (n * sumXY - sumX * sumY) / (n * sumXX - sumX * sumX);
+            const intercept = (sumY - slope * sumX) / n;
+
+            if (slope > 0) {   // only draw upward trend
+                ctx.beginPath();
+                ctx.strokeStyle = "#ffffff";
+                ctx.lineWidth = 1;
+                ctx.setLineDash([4, 3]);
+                for (let i = 0; i < n; i++) {
+                    const y = toY(intercept + slope * i);
+                    const x = i * step;
+                    if (i === 0) ctx.moveTo(x, y);
                     else ctx.lineTo(x, y);
                 }
+                ctx.stroke();
+                ctx.setLineDash([]);
             }
-            ctx.stroke();
-        }
-        if (prices.length >= 200) {
-            ctx.beginPath();
-            ctx.strokeStyle = "#fbbf24";
-            ctx.lineWidth = 1;
-            let started = false;
-            for (let i = 0; i < visiblePrices.length; i++) {
-                const fullIdx = offset + i;
-                if (fullIdx >= 199) {
-                    const slice = prices.slice(fullIdx - 199, fullIdx + 1);
-                    const ma = slice.reduce((a, b) => a + b, 0) / 200;
-                    const x = toX(i);
-                    const y = toY(ma);
-                    if (!started) { ctx.moveTo(x, y); started = true; }
-                    else ctx.lineTo(x, y);
-                }
-            }
-            ctx.stroke();
-        }
-        // Growth regression path only for growth screener
-        if (screener === "growth") {
-            // (existing regression code can be kept here if desired)
         }
     },
 
@@ -391,7 +451,7 @@ window.Tool12 = {
 
             const ctx = canvas.getContext("2d");
             ctx.clearRect(0, 0, canvas.width, canvas.height);
-            this.drawSparkline(canvas, visible.length ? visible : [1, 1], fullPrices, this.screener);
+            this.drawSparkline(canvas, visible.length ? visible : [1, 1], fullPrices, this.screener, false);
         };
 
         draw(1);
