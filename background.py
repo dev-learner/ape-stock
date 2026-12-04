@@ -3,7 +3,7 @@ import time
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 import yfinance as yf
-from db import get_db, get_setting
+from db import get_db, get_setting, db_lock
 from data import fetch_quote
 import warnings
 warnings.filterwarnings("ignore", category=Warning)
@@ -16,38 +16,40 @@ def write_snapshot(q):
     minute = datetime.now(UK).minute
     rounded = minute - (minute % 5)
     ts = datetime.now(UK).replace(minute=rounded, second=0, microsecond=0).isoformat()
-    conn = get_db()
-    cur = conn.cursor()
-    cur.execute("""
-        INSERT OR REPLACE INTO snapshots_5min
-        (symbol, ts, price, change_pct, volume, avg_volume)
-        VALUES (?, ?, ?, ?, ?, ?)
-    """, (q["symbol"], ts, q["price"], q["change_pct"], q["volume"], q.get("avg_volume")))
-    conn.commit()
-    conn.close()
+    with db_lock:
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute("""
+            INSERT OR REPLACE INTO snapshots_5min
+            (symbol, ts, price, change_pct, volume, avg_volume)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (q["symbol"], ts, q["price"], q["change_pct"], q["volume"], q.get("avg_volume")))
+        conn.commit()
+        conn.close()
 
 def collapse_old_snapshots():
     cutoff = (datetime.now(UK) - timedelta(days=90)).date().isoformat()
-    conn = get_db()
-    cur = conn.cursor()
-    cur.execute("""
-        SELECT symbol, date(ts) as d, price
-        FROM snapshots_5min
-        WHERE date(ts) < ?
-        ORDER BY symbol, ts
-    """, (cutoff,))
-    rows = cur.fetchall()
-    daily = {}
-    for r in rows:
-        daily[(r["symbol"], r["d"])] = r["price"]
-    for (sym, d), close in daily.items():
+    with db_lock:
+        conn = get_db()
+        cur = conn.cursor()
         cur.execute("""
-            INSERT OR REPLACE INTO daily_closes (symbol, date, close)
-            VALUES (?, ?, ?)
-        """, (sym, d, close))
-    cur.execute("DELETE FROM snapshots_5min WHERE date(ts) < ?", (cutoff,))
-    conn.commit()
-    conn.close()
+            SELECT symbol, date(ts) as d, price
+            FROM snapshots_5min
+            WHERE date(ts) < ?
+            ORDER BY symbol, ts
+        """, (cutoff,))
+        rows = cur.fetchall()
+        daily = {}
+        for r in rows:
+            daily[(r["symbol"], r["d"])] = r["price"]
+        for (sym, d), close in daily.items():
+            cur.execute("""
+                INSERT OR REPLACE INTO daily_closes (symbol, date, close)
+                VALUES (?, ?, ?)
+            """, (sym, d, close))
+        cur.execute("DELETE FROM snapshots_5min WHERE date(ts) < ?", (cutoff,))
+        conn.commit()
+        conn.close()
 
 def catchup_daily_closes():
     """Fill any missing daily closes. Skips when the market is closed and data is already current."""
@@ -63,8 +65,7 @@ def catchup_daily_closes():
     conn.close()
 
     def last_trading_day(d):
-        """Return the most recent Mon-Fri on or before d."""
-        while d.weekday() >= 5:          # Sat/Sun
+        while d.weekday() >= 5:
             d -= timedelta(days=1)
         return d
 
@@ -80,7 +81,6 @@ def catchup_daily_closes():
     else:
         print("Catch-up: no daily_closes yet — running full fill")
 
-    # --- fill logic ---
     conn = get_db()
     cur = conn.cursor()
     cur.execute("SELECT DISTINCT symbol FROM index_constituents")
@@ -109,20 +109,21 @@ def catchup_daily_closes():
             hist = ticker.history(start=start.isoformat(), end=(end + timedelta(days=1)).isoformat(), interval="1d")
             if hist.empty:
                 continue
-            conn = get_db()
-            cur = conn.cursor()
-            for idx, row in hist.iterrows():
-                d = idx.date().isoformat()
-                close = row["Close"]
-                vol = row["Volume"]
-                if close and close == close:  # not NaN
-                    cur.execute("""
-                        INSERT OR REPLACE INTO daily_closes (symbol, date, close, volume)
-                        VALUES (?, ?, ?, ?)
-                    """, (sym, d, float(close), int(vol) if vol == vol else None))
-                    filled += 1
-            conn.commit()
-            conn.close()
+            with db_lock:
+                conn = get_db()
+                cur = conn.cursor()
+                for idx, row in hist.iterrows():
+                    d = idx.date().isoformat()
+                    close = row["Close"]
+                    vol = row["Volume"]
+                    if close and close == close:
+                        cur.execute("""
+                            INSERT OR REPLACE INTO daily_closes (symbol, date, close, volume)
+                            VALUES (?, ?, ?, ?)
+                        """, (sym, d, float(close), int(vol) if vol == vol else None))
+                        filled += 1
+                conn.commit()
+                conn.close()
             if i % 25 == 0:
                 print(f"  …{i}/{len(symbols)}", flush=True)
             time.sleep(0.2)
@@ -145,43 +146,35 @@ def background_updater():
             cur = conn.cursor()
             cur.execute("SELECT DISTINCT symbol FROM index_constituents")
             symbols = [row[0] for row in cur.fetchall()]
+            conn.close()
             print(f"Background update + snapshots for {len(symbols)} symbols…")
 
-            for i, sym in enumerate(symbols):
+            for sym in symbols:
                 q = fetch_quote(sym)
                 if q:
-                    cur.execute("""
-                        INSERT INTO index_quotes
-                            (symbol, price, change, change_pct, volume, name, last_update)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(symbol) DO UPDATE SET
-                            price = excluded.price,
-                            change = excluded.change,
-                            change_pct = excluded.change_pct,
-                            volume = excluded.volume,
-                            name = excluded.name,
-                            last_update = excluded.last_update
-                    """, (
-                        q["symbol"], q["price"], q["change"], q["change_pct"],
-                        q["volume"], q["name"],
-                        datetime.now(timezone.utc).isoformat()
-                    ))
-
-                    # snapshot
-                    minute = datetime.now(UK).minute
-                    rounded = minute - (minute % 5)
-                    ts = datetime.now(UK).replace(minute=rounded, second=0, microsecond=0).isoformat()
-                    cur.execute("""
-                        INSERT OR REPLACE INTO snapshots_5min
-                        (symbol, ts, price, change_pct, volume, avg_volume)
-                        VALUES (?, ?, ?, ?, ?, ?)
-                    """, (q["symbol"], ts, q["price"], q["change_pct"], q["volume"], q.get("avg_volume")))
-
-                    conn.commit()          # release the write lock immediately
-
+                    with db_lock:
+                        conn = get_db()
+                        cur = conn.cursor()
+                        cur.execute("""
+                            INSERT INTO index_quotes
+                                (symbol, price, change, change_pct, volume, name, last_update)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(symbol) DO UPDATE SET
+                                price = excluded.price,
+                                change = excluded.change,
+                                change_pct = excluded.change_pct,
+                                volume = excluded.volume,
+                                name = excluded.name,
+                                last_update = excluded.last_update
+                        """, (
+                            q["symbol"], q["price"], q["change"], q["change_pct"],
+                            q["volume"], q["name"],
+                            datetime.now(timezone.utc).isoformat()
+                        ))
+                        conn.commit()
+                        conn.close()
+                    write_snapshot(q)
                 time.sleep(1.5)
-
-            conn.close()
 
             update_external_prices()
 
@@ -204,6 +197,7 @@ def update_holdings_marks():
     cur = conn.cursor()
     cur.execute("SELECT * FROM holdings WHERE status = 'open'")
     opens = cur.fetchall()
+    conn.close()
     today = datetime.now(UK).date()
     target_pct = float(get_setting("tracker_close_target", "3"))
 
@@ -219,30 +213,35 @@ def update_holdings_marks():
         if day_offset < 0 or day_offset > 13:
             continue
 
+        conn = get_db()
+        cur = conn.cursor()
         cur.execute("SELECT price FROM index_quotes WHERE symbol = ?", (h["symbol"],))
         row = cur.fetchone()
+        conn.close()
         if not row or not row["price"]:
             continue
         price = row["price"]
         proceeds = h["shares"] * price
         pnl_net = proceeds - h["notional"]
 
-        cur.execute("""
-            INSERT OR REPLACE INTO holdings_marks
-            (holding_id, day_offset, mark_date, price, pnl_net)
-            VALUES (?, ?, ?, ?, ?)
-        """, (h["id"], day_offset, today.isoformat(), price, pnl_net))
+        with db_lock:
+            conn = get_db()
+            cur = conn.cursor()
+            cur.execute("""
+                INSERT OR REPLACE INTO holdings_marks
+                (holding_id, day_offset, mark_date, price, pnl_net)
+                VALUES (?, ?, ?, ?, ?)
+            """, (h["id"], day_offset, today.isoformat(), price, pnl_net))
+            conn.commit()
+            conn.close()
 
         if pnl_net / h["notional"] * 100 >= target_pct or day_offset >= 13:
             reason = "target" if pnl_net / h["notional"] * 100 >= target_pct else "expiry"
             close_holding_internal(h["id"], price, reason)
 
-    conn.commit()
-    conn.close()
-
 def update_external_prices():
+    """Refresh prices for symbols in external_constituents."""
     from data import fetch_quote
-    from db import get_db, db_lock
     conn = get_db()
     cur = conn.cursor()
     cur.execute("SELECT symbol FROM external_constituents")

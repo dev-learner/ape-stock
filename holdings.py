@@ -6,54 +6,52 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from flask import Blueprint, request, jsonify
 from data import fetch_quote
-from db import get_db
+from db import get_db, db_lock
 
 UK = ZoneInfo("Europe/London")
 bp = Blueprint("holdings", __name__)
 
 def is_uk_trading_day(d):
-    """Simple Mon-Fri check (bank holidays ignored for now)."""
     return d.weekday() < 5
 
 def close_holding_internal(hid, exit_price, reason):
-    """Close a holding and archive it. Used by both the route and background."""
-    conn = get_db()
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM holdings WHERE id = ?", (hid,))
-    h = cur.fetchone()
-    if not h:
+    with db_lock:
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM holdings WHERE id = ?", (hid,))
+        h = cur.fetchone()
+        if not h:
+            conn.close()
+            return None
+
+        proceeds = h["shares"] * exit_price
+        pnl_net = proceeds - h["notional"]
+
+        cur.execute("""
+            SELECT day_offset, price, pnl_net FROM holdings_marks
+            WHERE holding_id = ? ORDER BY day_offset
+        """, (hid,))
+        path = [dict(r) for r in cur.fetchall()]
+
+        cur.execute("""
+            INSERT INTO holdings_history
+            (symbol, entry_date, entry_price, exit_date, exit_price, notional, stamp_pct, shares,
+             exit_reason, final_pnl_net, day_path, closed_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            h["symbol"], h["entry_date"], h["entry_price"],
+            datetime.now(UK).date().isoformat(), exit_price,
+            h["notional"], h["stamp_pct"], h["shares"],
+            reason, pnl_net, json.dumps(path),
+            datetime.now(UK).isoformat()
+        ))
+        cur.execute("DELETE FROM holdings WHERE id = ?", (hid,))
+        cur.execute("DELETE FROM holdings_marks WHERE holding_id = ?", (hid,))
+        conn.commit()
         conn.close()
-        return None
-
-    proceeds = h["shares"] * exit_price
-    pnl_net = proceeds - h["notional"]
-
-    cur.execute("""
-        SELECT day_offset, price, pnl_net FROM holdings_marks
-        WHERE holding_id = ? ORDER BY day_offset
-    """, (hid,))
-    path = [dict(r) for r in cur.fetchall()]
-
-    cur.execute("""
-        INSERT INTO holdings_history
-        (symbol, entry_date, entry_price, exit_date, exit_price, notional, stamp_pct, shares,
-         exit_reason, final_pnl_net, day_path, closed_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (
-        h["symbol"], h["entry_date"], h["entry_price"],
-        datetime.now(UK).date().isoformat(), exit_price,
-        h["notional"], h["stamp_pct"], h["shares"],
-        reason, pnl_net, json.dumps(path),
-        datetime.now(UK).isoformat()
-    ))
-    cur.execute("DELETE FROM holdings WHERE id = ?", (hid,))
-    cur.execute("DELETE FROM holdings_marks WHERE holding_id = ?", (hid,))
-    conn.commit()
-    conn.close()
-    return pnl_net
+        return pnl_net
 
 def refresh_live_holding_prices():
-    """Update the highest day_offset mark with the live price. Retries briefly on database lock."""
     conn = get_db()
     cur = conn.cursor()
     cur.execute("""
@@ -84,7 +82,7 @@ def refresh_live_holding_prices():
         pnl_net = (h["shares"] * price) - h["notional"] if h["shares"] else None
         day_offset = h["day_offset"] or 0
 
-        for attempt in range(3):
+        with db_lock:
             try:
                 conn = get_db()
                 cur = conn.cursor()
@@ -95,22 +93,11 @@ def refresh_live_holding_prices():
                 """, (price, pnl_net, today, h["id"], day_offset))
                 conn.commit()
                 conn.close()
-                break
-            except sqlite3.OperationalError as e:
-                if "locked" in str(e).lower() and attempt < 2:
-                    time.sleep(0.15)
-                    continue
-                try:
-                    conn.close()
-                except Exception:
-                    pass
-                break
             except Exception:
                 try:
                     conn.close()
                 except Exception:
                     pass
-                break
 
 @bp.route("/holdings/open", methods=["POST"])
 def open_holding():
@@ -121,36 +108,37 @@ def open_holding():
     if not symbol or not price:
         return jsonify({"error": "symbol and price required"}), 400
 
-    conn = get_db()
-    cur = conn.cursor()
+    with db_lock:
+        conn = get_db()
+        cur = conn.cursor()
 
-    cur.execute("SELECT id FROM holdings WHERE symbol = ? AND status = 'open'", (symbol,))
-    existing = cur.fetchone()
-    if existing:
-        print(f"[holdings/open] REJECTED duplicate open for {symbol} (id={existing['id']})", flush=True)
+        cur.execute("SELECT id FROM holdings WHERE symbol = ? AND status = 'open'", (symbol,))
+        existing = cur.fetchone()
+        if existing:
+            print(f"[holdings/open] REJECTED duplicate open for {symbol} (id={existing['id']})", flush=True)
+            conn.close()
+            return jsonify({"error": "already open", "symbol": symbol}), 409
+
+        notional = float(data.get("notional") or 500)
+        stamp_pct = float(data.get("stamp_pct") or 0.5)
+        cost = notional * (stamp_pct / 100.0)
+        invest = notional - cost
+        shares = invest / float(price)
+
+        now = datetime.now(UK).isoformat()
+        entry_date = datetime.now(UK).date().isoformat()
+        cur.execute("""
+            INSERT INTO holdings (symbol, entry_date, entry_price, notional, stamp_pct, shares, status, created)
+            VALUES (?, ?, ?, ?, ?, ?, 'open', ?)
+        """, (symbol, entry_date, price, notional, stamp_pct, shares, now))
+        holding_id = cur.lastrowid
+
+        cur.execute("""
+            INSERT INTO holdings_marks (holding_id, day_offset, mark_date, price, pnl_net)
+            VALUES (?, 0, ?, ?, 0)
+        """, (holding_id, entry_date, price))
+        conn.commit()
         conn.close()
-        return jsonify({"error": "already open", "symbol": symbol}), 409
-
-    notional = float(data.get("notional") or 500)
-    stamp_pct = float(data.get("stamp_pct") or 0.5)
-    cost = notional * (stamp_pct / 100.0)
-    invest = notional - cost
-    shares = invest / float(price)
-
-    now = datetime.now(UK).isoformat()
-    entry_date = datetime.now(UK).date().isoformat()
-    cur.execute("""
-        INSERT INTO holdings (symbol, entry_date, entry_price, notional, stamp_pct, shares, status, created)
-        VALUES (?, ?, ?, ?, ?, ?, 'open', ?)
-    """, (symbol, entry_date, price, notional, stamp_pct, shares, now))
-    holding_id = cur.lastrowid
-
-    cur.execute("""
-        INSERT INTO holdings_marks (holding_id, day_offset, mark_date, price, pnl_net)
-        VALUES (?, 0, ?, ?, 0)
-    """, (holding_id, entry_date, price))
-    conn.commit()
-    conn.close()
     print(f"[holdings/open] created id={holding_id} for {symbol}", flush=True)
     return jsonify({"ok": True, "id": holding_id})
 
@@ -170,7 +158,6 @@ def list_holdings():
         """, (h["id"],))
         h["marks"] = [dict(m) for m in cur.fetchall()]
 
-        # Enrich with live quote + exchange
         cur.execute("""
             SELECT name, change, change_pct, volume
             FROM index_quotes WHERE symbol = ?
@@ -213,12 +200,12 @@ def close_holding():
 
 @bp.route("/holdings/reset", methods=["POST"])
 def reset_holdings():
-    """Dev-only: clear all holdings, marks and history."""
-    conn = get_db()
-    cur = conn.cursor()
-    cur.execute("DELETE FROM holdings")
-    cur.execute("DELETE FROM holdings_marks")
-    cur.execute("DELETE FROM holdings_history")
-    conn.commit()
-    conn.close()
+    with db_lock:
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute("DELETE FROM holdings")
+        cur.execute("DELETE FROM holdings_marks")
+        cur.execute("DELETE FROM holdings_history")
+        conn.commit()
+        conn.close()
     return jsonify({"ok": True})

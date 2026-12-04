@@ -6,8 +6,8 @@ from datetime import datetime, timezone
 import threading
 
 DB_PATH = "ape_stock.db"
-
 db_lock = threading.Lock()
+
 def get_db():
     conn = sqlite3.connect(DB_PATH, timeout=30, check_same_thread=False)
     conn.execute("PRAGMA journal_mode=WAL;")
@@ -17,11 +17,9 @@ def get_db():
     return conn
 
 def init_db():
-    """Create all tables for the v2 schema.
-    Safe to run on both fresh and existing databases.
-    """
-    conn = get_db()
-    cur = conn.cursor()
+    with db_lock:
+        conn = get_db()
+        cur = conn.cursor()
 
     # --- Unchanged supporting tables ---
     cur.execute("""
@@ -316,14 +314,15 @@ def get_ftse_state():
     return dict(row) if row else {"previous_close": None, "previous_was_up": None}
 
 def save_ftse_state(previous_close, previous_was_up):
-    conn = get_db()
-    cur = conn.cursor()
-    flag = None if previous_was_up is None else (1 if previous_was_up else 0)
-    cur.execute("""
-        UPDATE ftse_state SET previous_close = ?, previous_was_up = ? WHERE id = 1
-    """, (previous_close, flag))
-    conn.commit()
-    conn.close()
+    with db_lock:
+        conn = get_db()
+        cur = conn.cursor()
+        flag = None if previous_was_up is None else (1 if previous_was_up else 0)
+        cur.execute("""
+            UPDATE ftse_state SET previous_close = ?, previous_was_up = ? WHERE id = 1
+        """, (previous_close, flag))
+        conn.commit()
+        conn.close()
 
 def get_constituents_fingerprint():
     conn = get_db()
@@ -334,15 +333,16 @@ def get_constituents_fingerprint():
     return row["fingerprint"] if row else None
 
 def save_constituents_fingerprint(fp):
-    conn = get_db()
-    cur = conn.cursor()
-    cur.execute("""
-        UPDATE constituents_meta
-        SET fingerprint = ?, updated = ?
-        WHERE id = 1
-    """, (fp, datetime.now(timezone.utc).isoformat()))
-    conn.commit()
-    conn.close()
+    with db_lock:
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute("""
+            UPDATE constituents_meta
+            SET fingerprint = ?, updated = ?
+            WHERE id = 1
+        """, (fp, datetime.now(timezone.utc).isoformat()))
+        conn.commit()
+        conn.close()
 
 def get_setting(key, default=None):
     conn = get_db()
@@ -353,11 +353,12 @@ def get_setting(key, default=None):
     return row["value"] if row else default
 
 def set_setting(key, value):
-    conn = get_db()
-    cur = conn.cursor()
-    cur.execute("""
-        INSERT INTO app_settings (key, value) VALUES (?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-    """, (key, str(value)))
-    conn.commit()
-    conn.close()
+    with db_lock:
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute("""
+            INSERT INTO app_settings (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+        """, (key, str(value)))
+        conn.commit()
+        conn.close()
