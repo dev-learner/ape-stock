@@ -16,12 +16,33 @@ window.AppState = {
     pollActive: localStorage.getItem("pollActive") === "true",
     pollSort: JSON.parse(localStorage.getItem("pollSort") || "null"),
     pollPrices: JSON.parse(localStorage.getItem("pollPrices") || "null"),
-    pollActive: localStorage.getItem("pollActive") === "true",
-    pollSort: JSON.parse(localStorage.getItem("pollSort") || "null"),
     expandSelectedRisers: false,
     expandSelectedFallers: false,
 };
 
+window.AppSettings = {};
+
+async function loadAppSettings() {
+    try {
+        const res = await fetch("/settings/get");
+        if (res.ok) {
+            window.AppSettings = await res.json();
+        }
+    } catch (e) {
+        console.warn("Could not load AppSettings:", e);
+    }
+    return window.AppSettings;
+}
+
+function getSetting(key, fallback = null) {
+    if (window.AppSettings && window.AppSettings[key] != null) {
+        return window.AppSettings[key];
+    }
+    const local = localStorage.getItem(key);
+    return local != null ? local : fallback;
+}
+
+loadAppSettings();
 
 function formatNumber(value, type = "price") {
     if (value == null || isNaN(value)) return "";
@@ -221,7 +242,7 @@ function stopAutoRefresh() {
 
 function startAutoRefresh() {
     stopAutoRefresh();
-    const duration = parseInt(localStorage.getItem("updateDuration") || "0", 10);
+    const duration = parseInt(getSetting("updateDuration", "0"), 10);
     if (duration <= 0) return;
     secondsLeft = duration;
     document.getElementById("countdown").textContent = `Next refresh: ${secondsLeft}s`;
@@ -368,7 +389,7 @@ window.refreshVisible = async function () {
         const body = {
             risers_index: window.AppState.currentRisersIndex || "ALL",
             fallers_index: window.AppState.currentFallersIndex || "ALL",
-            limit: parseInt(localStorage.getItem("listLimit") || "25", 10)
+            limit: parseInt(getSetting("listLimit", "25"), 10)
         };
         const res = await fetch("/tool/8", {
             method: "POST",
@@ -456,4 +477,7 @@ window.stopAutoRefresh = stopAutoRefresh;
 window.updateCacheStatus = updateCacheStatus;
 window.reapplySortIfChanged = reapplySortIfChanged;
 window.makeTableSortable = makeTableSortable;
+window.loadAppSettings = loadAppSettings;
+window.getSetting = getSetting;
+
 

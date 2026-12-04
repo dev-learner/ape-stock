@@ -280,7 +280,7 @@ window.Tool5 = {
         const updateBuy = () => {
             const qty = parseFloat(document.getElementById("buy-qty").value) || 0;
             const price = parseFloat(document.getElementById("buy-price").value) || 0;
-            const stampPct = parseFloat(localStorage.getItem("stampPct") || "0.5");
+            const stampPct = parseFloat(getSetting("stampPct", "0.5"));
             const stamp = qty * price * (stampPct / 100);
             document.getElementById("buy-stamp-amount").value = stamp.toFixed(2);
             document.getElementById("buy-total").value = (qty * price + stamp).toFixed(2);

@@ -23,7 +23,7 @@ window.Tool12 = {
                 const t8Body = {
                     risers_index: window.AppState.currentRisersIndex || "ALL",
                     fallers_index: window.AppState.currentFallersIndex || "ALL",
-                    limit: parseInt(localStorage.getItem("listLimit") || "25", 10)
+                    limit: parseInt(getSetting("listLimit", "25"), 10)
                 };
                 requests.push(
                     fetch("/tool/8", {
@@ -37,6 +37,9 @@ window.Tool12 = {
             const [dataRes, settingsRes, t8Res] = await Promise.all(requests);
             const data = await dataRes.json();
             const settings = settingsRes.ok ? await settingsRes.json() : {};
+            if (settingsRes.ok) {
+                window.AppSettings = { ...window.AppSettings, ...settings };
+            }
 
             if (isApe && t8Res && t8Res.ok) {
                 const t8Data = await t8Res.json();
@@ -50,7 +53,6 @@ window.Tool12 = {
             container.innerHTML = `<div style="padding:16px; color:#f87171;">Failed to load screener: ${e}</div>`;
         }
     },
-
 
     render(rows, settings = {}) {
         const container = document.getElementById("results");
@@ -228,8 +230,8 @@ window.Tool12 = {
         document.getElementById("add-to-tracker")?.addEventListener("click", async () => {
             const checked = [...document.querySelectorAll("#screens-table tbody input[type=checkbox]:checked")];
             if (!checked.length) return;
-            const notional = parseFloat(localStorage.getItem("notional") || "500");
-            const stamp = parseFloat(localStorage.getItem("stampPct") || "0.5");
+            const notional = parseFloat(getSetting("notional", "500"));
+            const stamp = parseFloat(getSetting("stampPct", "0.5"));
             let added = 0;
             for (const cb of checked) {
                 const sym = cb.dataset.symbol;
@@ -281,6 +283,7 @@ window.Tool12 = {
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify(payload)
                     });
+                    window.AppSettings = { ...window.AppSettings, ...payload };
                     this.show();
                 } catch (e) { console.warn(e); }
             });

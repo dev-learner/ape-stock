@@ -112,13 +112,6 @@ async function loadSettings() {
         set("fund_pe", "fund_pe");
         set("fund_pb", "fund_pb");
         set("fund_div", "fund_div");
-
-        if (s.listLimit) localStorage.setItem("listLimit", s.listLimit);
-        if (s.riserPct) localStorage.setItem("riserPct", s.riserPct);
-        if (s.fallerPct) localStorage.setItem("fallerPct", s.fallerPct);
-        if (s.hitThreshold) localStorage.setItem("hitThreshold", s.hitThreshold);
-        if (s.notional) localStorage.setItem("notional", s.notional);
-        if (s.stampPct) localStorage.setItem("stampPct", s.stampPct);
     } catch (e) {
         console.warn("Could not load settings", e);
     }
@@ -155,13 +148,6 @@ document.getElementById("saveBtn").addEventListener("click", async () => {
 
         const msg = document.getElementById("settings-msg");
         if (res.ok) {
-            localStorage.setItem("listLimit", payload.listLimit);
-            localStorage.setItem("riserPct", payload.riserPct);
-            localStorage.setItem("fallerPct", payload.fallerPct);
-            localStorage.setItem("hitThreshold", payload.hitThreshold);
-            localStorage.setItem("notional", payload.notional);
-            localStorage.setItem("stampPct", payload.stampPct);
-
             msg.textContent = "Settings saved";
             msg.style.color = "#4ade80";
         } else {

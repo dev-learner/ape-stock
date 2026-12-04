@@ -211,8 +211,8 @@ window.Tool3 = {
                 alert("Select a symbol with a price from the list");
                 return;
             }
-            const notional = parseFloat(localStorage.getItem("notional") || "500");
-            const stamp = parseFloat(localStorage.getItem("stampPct") || "0.5");
+            const notional = parseFloat(getSetting("notional", "500"));
+            const stamp = parseFloat(getSetting("stampPct", "0.5"));
             const res = await fetch("/holdings/open", {
                 method: "POST",
                 headers: {"Content-Type": "application/json"},

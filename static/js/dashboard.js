@@ -6,6 +6,10 @@ window.Dashboard = {
         const container = document.getElementById("results");
         container.innerHTML = `<div style="padding:8px; color:#aaa;">Loading dashboard…</div>`;
 
+        if (!Object.keys(window.AppSettings || {}).length && window.loadAppSettings) {
+            await window.loadAppSettings();
+        }
+
         // Fetch supporting data in parallel
         const [status, screener, holdings] = await Promise.all([
             fetch("/status").then(r => r.json()).catch(() => ({})),
@@ -33,7 +37,7 @@ window.Dashboard = {
         const constituents = status.constituents || "—";
 
         // Load saved notes
-        const savedNotes = localStorage.getItem("dashboard_notes") || "";
+        const savedNotes = getSetting("dashboard_notes", "");
 
         container.innerHTML = `
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:16px; padding:8px;">
@@ -244,15 +248,24 @@ window.Dashboard = {
         const notesDisplay = document.getElementById("notes-display");
         const notesEdit = document.getElementById("notes-edit");
         if (notesToggle && notesDisplay && notesEdit) {
-            notesToggle.addEventListener("click", () => {
+            notesToggle.addEventListener("click", async () => {
                 const editing = notesEdit.style.display !== "none";
                 if (editing) {
                     const val = notesEdit.value;
-                    localStorage.setItem("dashboard_notes", val);
+                    window.AppSettings.dashboard_notes = val;
                     notesDisplay.innerHTML = this.escapeHtml(val) || "<span style='color:#666;'>No notes yet.</span>";
                     notesEdit.style.display = "none";
                     notesDisplay.style.display = "";
                     notesToggle.textContent = "Edit";
+                    try {
+                        await fetch("/settings/save", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ dashboard_notes: val })
+                        });
+                    } catch (e) {
+                        console.warn("Failed to save notes:", e);
+                    }
                 } else {
                     notesDisplay.style.display = "none";
                     notesEdit.style.display = "";
@@ -261,6 +274,7 @@ window.Dashboard = {
                 }
             });
         }
+
 
         // Fill risers/fallers counts if present
         if (status.risers != null) {

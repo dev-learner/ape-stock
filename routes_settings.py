@@ -16,8 +16,6 @@ def settings():
 def settings_save():
     """Persist settings from the frontend."""
     data = request.get_json(silent=True) or {}
-    print("SETTINGS SAVE RECEIVED:", data)          # ← add this line
-    print("Keys in data:", list(data.keys()))       # ← and this    
 
     # Tracker close target
     target = data.get("tracker_close_target")
@@ -35,7 +33,8 @@ def settings_save():
 
     # All other settings stored as strings
     for key in (
-        "listLimit", "riserPct", "fallerPct", "hitThreshold", "notional", "stampPct",
+        "listLimit", "riserPct", "fallerPct", "hitThreshold", "hitVolumeRatio",
+        "notional", "stampPct", "dashboard_notes",
         "rsiOversold", "rsiOverbought", "rsiLength",
         "rank_window", "rank_presence", "rank_cutoff",
         "pe_min", "pe_max", "pb_max", "require_dividend",
@@ -49,10 +48,9 @@ def settings_save():
         # Growth screener internal weights
         "fund_rev", "fund_margin", "fund_roe", "fund_pe", "fund_pb", "fund_div",
         # ApeStocks thresholds
-        "ape_price", "ape_3m", "ape_6m", "ape_50ma", "ape_200ma", "ape_52w"
+        "ape_price", "ape_3m", "ape_6m", "ape_50ma", "ape_200ma", "ape_52w", "ape_mcap"
     ):
         if key in data and data[key] is not None:
-            print(f"SAVING {key} = {data[key]}")
             set_setting(key, str(data[key]))
 
     # If any weight changed, recalculate composite immediately
@@ -66,6 +64,7 @@ def settings_save():
             print(f"Composite update after settings save failed: {e}")
 
     return jsonify({"ok": True})
+
 
 @bp.route("/settings/get")
 def settings_get():
@@ -93,8 +92,10 @@ def settings_get():
         "riserPct": get_setting("riserPct", "3"),
         "fallerPct": get_setting("fallerPct", "3"),
         "hitThreshold": get_setting("hitThreshold", "50"),
+        "hitVolumeRatio": get_setting("hitVolumeRatio", "1.5"),
         "notional": get_setting("notional", "500"),
         "stampPct": get_setting("stampPct", "0.5"),
+        "dashboard_notes": get_setting("dashboard_notes", ""),
         "rank_window": get_setting("rank_window", "35"),
         "rank_presence": get_setting("rank_presence", "50"),
         "rank_cutoff": get_setting("rank_cutoff", "12"),
@@ -133,5 +134,6 @@ def settings_get():
         "ape_6m": get_setting("ape_6m", "20"),
         "ape_50ma": get_setting("ape_50ma", "20"),
         "ape_200ma": get_setting("ape_200ma", "15"),
-        "ape_52w": get_setting("ape_52w", "10"),        "ape_mcap": get_setting("ape_mcap", "1000"),   # millions
+        "ape_52w": get_setting("ape_52w", "10"),
+        "ape_mcap": get_setting("ape_mcap", "1000"),
     })

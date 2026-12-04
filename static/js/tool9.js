@@ -5,6 +5,7 @@ window.Tool9 = {
         riserPct: "3",
         fallerPct: "3",
         hitThreshold: "50",
+        hitVolumeRatio: "1.5",
         notional: "500",
         stampPct: "0.5",
         tracker_close_target: "3",
@@ -80,6 +81,8 @@ window.Tool9 = {
                         <input type="number" id="fallerPct" min="0" max="20" step="0.5">
                         <label>Hit threshold (%)</label>
                         <input type="number" id="hitThreshold" min="0" max="100" step="5">
+                        <label>Hit volume ratio (×)</label>
+                        <input type="number" id="hitVolumeRatio" min="0.5" max="10" step="0.1">
                         <div style="text-align:right; margin-top:12px;">
                             <button class="mini-btn restore" data-section="lists">Restore Defaults</button>
                         </div>
@@ -278,6 +281,7 @@ window.Tool9 = {
             set("riserPct", "riserPct");
             set("fallerPct", "fallerPct");
             set("hitThreshold", "hitThreshold");
+            set("hitVolumeRatio", "hitVolumeRatio");
             set("notional", "notional");
             set("stampPct", "stampPct");
             set("trackerCloseTarget", "tracker_close_target");
@@ -328,7 +332,7 @@ window.Tool9 = {
 
     restoreSection(section) {
         const map = {
-            lists: ["listLimit", "riserPct", "fallerPct", "hitThreshold"],
+            lists: ["listLimit", "riserPct", "fallerPct", "hitThreshold", "hitVolumeRatio"],
             position: ["notional", "stampPct", "trackerCloseTarget"],
             ranking: ["rankWindow", "rankPresence", "rankCutoff"],
             valuation: ["peMin", "peMax", "pbMax", "requireDividend"],
@@ -368,6 +372,7 @@ window.Tool9 = {
             riserPct: document.getElementById("riserPct").value,
             fallerPct: document.getElementById("fallerPct").value,
             hitThreshold: document.getElementById("hitThreshold").value,
+            hitVolumeRatio: document.getElementById("hitVolumeRatio").value,
             notional: document.getElementById("notional").value,
             stampPct: document.getElementById("stampPct").value,
             tracker_close_target: document.getElementById("trackerCloseTarget").value,
@@ -415,6 +420,7 @@ window.Tool9 = {
             });
             const msg = document.getElementById("settings-msg");
             if (res.ok) {
+                window.AppSettings = { ...window.AppSettings, ...payload };
                 msg.textContent = "Settings saved";
                 msg.style.color = "#4ade80";
             } else {

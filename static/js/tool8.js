@@ -4,7 +4,7 @@ window.Tool8 = {
         const body = {
             risers_index: risersIndex || window.AppState.currentRisersIndex || "ALL",
             fallers_index: fallersIndex || window.AppState.currentFallersIndex || "ALL",
-            limit: parseInt(localStorage.getItem("listLimit") || "25", 10)
+            limit: parseInt(getSetting("listLimit", "25"), 10)
         };
         const res = await fetch("/tool/8", {
             method: "POST",
@@ -114,8 +114,8 @@ window.Tool8 = {
                 const side = btn.dataset.side;
                 const selected = side === "risers" ? window.AppState.selectedRisers : window.AppState.selectedFallers;
                 const raw = side === "risers" ? window.AppState.rawRisers : window.AppState.rawFallers;
-                const notional = parseFloat(localStorage.getItem("notional") || "500");
-                const stamp = parseFloat(localStorage.getItem("stampPct") || "0.5");
+                const notional = parseFloat(getSetting("notional", "500"));
+                const stamp = parseFloat(getSetting("stampPct", "0.5"));
 
                 if (!selected.size) return;
 
@@ -259,8 +259,8 @@ window.Tool8 = {
             const possible = 4;
             const reasons = [];
 
-            const fallersPct = parseFloat(localStorage.getItem("fallersSelectPct") || "5");
-            const volRatioThreshold = parseFloat(localStorage.getItem("hitVolumeRatio") || "1.5");
+            const fallersPct = parseFloat(getSetting("fallerPct", "5"));
+            const volRatioThreshold = parseFloat(getSetting("hitVolumeRatio", "1.5"));
 
             if (r.change_pct != null && Math.abs(r.change_pct) >= 5) {
                 points++;
@@ -284,9 +284,9 @@ window.Tool8 = {
                 reasons.push(`Vol/Avg ≥ ${volRatioThreshold}× (${volRatioVal.toFixed(1)}×)`);
             }
 
-            // RSI settings (fall back to classic defaults if missing)
-            const rsiLen = parseInt(localStorage.getItem("rsiLength") || "7", 10);
-            const rsiOversold = parseFloat(localStorage.getItem("rsiOversold") || "30");
+            // RSI settings from app_settings
+            const rsiLen = parseInt(getSetting("rsiLength", "7"), 10);
+            const rsiOversold = parseFloat(getSetting("rsiOversold", "30"));
 
             if (r.change_pct != null && r.change_pct <= -fallersPct && r.rsi7 != null && r.rsi7 <= rsiOversold) {
                 points++;
@@ -297,7 +297,7 @@ window.Tool8 = {
             const hitCls = hitPct >= 75 ? "positive" : hitPct >= 50 ? "" : "negative";
             const hitTitle = reasons.length ? reasons.join("\n") : "No rules matched";
             const hitText = `${hitPct}%`;
-            const hitThreshold = parseFloat(localStorage.getItem("hitThreshold") || "50");
+            const hitThreshold = parseFloat(getSetting("hitThreshold", "50"));
             const highlight = hitPct >= hitThreshold ? 'style="background:rgba(74,222,128,0.12)"' : "";
 
             html += `<tr class="main-row" data-symbol="${r.symbol}" ${highlight}>

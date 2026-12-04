@@ -163,8 +163,8 @@ window.Tool4 = {
         document.getElementById("add-to-tracker")?.addEventListener("click", async () => {
             const checked = [...document.querySelectorAll("#screener-table input[type=checkbox]:checked")];
             if (!checked.length) return;
-            const notional = parseFloat(localStorage.getItem("notional") || "500");
-            const stamp = parseFloat(localStorage.getItem("stampPct") || "0.5");
+            const notional = parseFloat(getSetting("notional", "500"));
+            const stamp = parseFloat(getSetting("stampPct", "0.5"));
             let added = 0;
             for (const cb of checked) {
                 const sym = cb.dataset.symbol;
