@@ -3,11 +3,13 @@ import sqlite3
 from pathlib import Path
 import datetime
 from datetime import datetime, timezone
+import threading
 
 DB_PATH = "ape_stock.db"
 
+db_lock = threading.Lock()
 def get_db():
-    conn = sqlite3.connect(DB_PATH, timeout=30)
+    conn = sqlite3.connect(DB_PATH, timeout=30, check_same_thread=False)
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute("PRAGMA synchronous=NORMAL;")
     conn.execute("PRAGMA busy_timeout=30000;")

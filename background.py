@@ -136,7 +136,6 @@ def background_updater():
     last_holdings_daily = None
     while True:
         try:
-            # Pause while Tool 2 is running a script
             if get_setting("background_paused") == "1":
                 print("Background paused (Tool 2 active)")
                 time.sleep(5)
@@ -146,13 +145,11 @@ def background_updater():
             cur = conn.cursor()
             cur.execute("SELECT DISTINCT symbol FROM index_constituents")
             symbols = [row[0] for row in cur.fetchall()]
-            conn.close()
             print(f"Background update + snapshots for {len(symbols)} symbols…")
-            for sym in symbols:
+
+            for i, sym in enumerate(symbols):
                 q = fetch_quote(sym)
                 if q:
-                    conn = get_db()
-                    cur = conn.cursor()
                     cur.execute("""
                         INSERT INTO index_quotes
                             (symbol, price, change, change_pct, volume, name, last_update)
@@ -169,10 +166,22 @@ def background_updater():
                         q["volume"], q["name"],
                         datetime.now(timezone.utc).isoformat()
                     ))
-                    conn.commit()
-                    conn.close()
-                    write_snapshot(q)
+
+                    # snapshot
+                    minute = datetime.now(UK).minute
+                    rounded = minute - (minute % 5)
+                    ts = datetime.now(UK).replace(minute=rounded, second=0, microsecond=0).isoformat()
+                    cur.execute("""
+                        INSERT OR REPLACE INTO snapshots_5min
+                        (symbol, ts, price, change_pct, volume, avg_volume)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                    """, (q["symbol"], ts, q["price"], q["change_pct"], q["volume"], q.get("avg_volume")))
+
+                    conn.commit()          # release the write lock immediately
+
                 time.sleep(1.5)
+
+            conn.close()
 
             update_external_prices()
 
@@ -232,14 +241,14 @@ def update_holdings_marks():
     conn.close()
 
 def update_external_prices():
-    """Refresh prices for symbols in external_constituents."""
     from data import fetch_quote
+    from db import get_db, db_lock
     conn = get_db()
     cur = conn.cursor()
     cur.execute("SELECT symbol FROM external_constituents")
     symbols = [r[0] for r in cur.fetchall()]
+    conn.close()
     if not symbols:
-        conn.close()
         return
 
     print(f"Updating {len(symbols)} external prices...")
@@ -247,12 +256,15 @@ def update_external_prices():
     for sym in symbols:
         q = fetch_quote(sym)
         if q and q.get("price") is not None:
-            cur.execute("""
-                UPDATE external_constituents
-                SET price = ?, updated = ?
-                WHERE symbol = ?
-            """, (q["price"], now, sym))
+            with db_lock:
+                conn = get_db()
+                cur = conn.cursor()
+                cur.execute("""
+                    UPDATE external_constituents
+                    SET price = ?, updated = ?
+                    WHERE symbol = ?
+                """, (q["price"], now, sym))
+                conn.commit()
+                conn.close()
         time.sleep(0.2)
-    conn.commit()
-    conn.close()
     print("External prices updated")
