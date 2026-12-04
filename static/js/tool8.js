@@ -301,7 +301,7 @@ window.Tool8 = {
             const highlight = hitPct >= hitThreshold ? 'style="background:rgba(74,222,128,0.12)"' : "";
 
             html += `<tr class="main-row" data-symbol="${r.symbol}" ${highlight}>
-                <td>${indicator}${buildSymbolLink(r.symbol, indexKey)}</td>
+                <td>${buildSymbolLink(r.symbol, indexKey)} ${indicator}</td>
                 <td title="${fullName}">${shortName}</td>
                 <td>${formatNumber(r.price, "price")}</td>
                 <td class="${cls}">${formatNumber(r.change, "price")}</td>
