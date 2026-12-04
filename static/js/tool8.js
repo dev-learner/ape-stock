@@ -13,15 +13,15 @@ window.Tool8 = {
         });
         const data = await res.json();
 
-        // --- gold star: fetch Screener symbols ---
-        let screenerSymbols = new Set();
+        // --- indicator: fetch Tool 12 ApeStocks symbols ---
+        let apeStocksSymbols = new Set();
         try {
-            const sres = await fetch("/screener");
+            const sres = await fetch("/screens/apestocks");
             const sdata = await sres.json();
-            (sdata.rows || []).forEach(r => screenerSymbols.add(r.symbol));
+            (sdata.rows || []).forEach(r => apeStocksSymbols.add(r.symbol));
         } catch (e) {}
-        window.AppState.screenerSymbols = screenerSymbols;
-        // --- end gold star ---
+        window.AppState.apeStocksSymbols = apeStocksSymbols;
+        // --- end indicator ---
 
         this.render(data.result || {});
     },
@@ -251,8 +251,8 @@ window.Tool8 = {
             const shortName = (r.name || "").length > 15 ? (r.name || "").slice(0, 15) + "…" : (r.name || "");
             const fullName = (r.name || "").replace(/"/g, "&quot;");
 
-            // --- indicator: yellow circle if also in Tool 4 Screener ---
-            const indicator = window.AppState.screenerSymbols?.has(r.symbol) ? "🟡 " : "";
+            // --- indicator: yellow circle if also in Tool 12 ApeStocks ---
+            const indicator = window.AppState.apeStocksSymbols?.has(r.symbol) ? " 🟡" : "";
             // --- end indicator ---
 
             let points = 0;
@@ -301,7 +301,7 @@ window.Tool8 = {
             const highlight = hitPct >= hitThreshold ? 'style="background:rgba(74,222,128,0.12)"' : "";
 
             html += `<tr class="main-row" data-symbol="${r.symbol}" ${highlight}>
-                <td>${buildSymbolLink(r.symbol, indexKey)} ${indicator}</td>
+                <td>${r.symbol}${indicator}</td>
                 <td title="${fullName}">${shortName}</td>
                 <td>${formatNumber(r.price, "price")}</td>
                 <td class="${cls}">${formatNumber(r.change, "price")}</td>

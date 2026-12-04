@@ -10,25 +10,55 @@ window.Tool12 = {
         const container = document.getElementById("results");
         container.innerHTML = `<div style="padding:16px; color:#aaa;">Loading ${this.screener}…</div>`;
 
-        const endpoint = this.screener === "apestocks" ? "/screens/apestocks" : "/screens/growth";
+        const isApe = this.screener === "apestocks";
+        const endpoint = isApe ? "/screens/apestocks" : "/screens/growth";
 
         try {
-            const [dataRes, settingsRes] = await Promise.all([
+            const requests = [
                 fetch(endpoint),
                 fetch("/settings/get")
-            ]);
+            ];
+
+            if (isApe) {
+                const t8Body = {
+                    risers_index: window.AppState.currentRisersIndex || "ALL",
+                    fallers_index: window.AppState.currentFallersIndex || "ALL",
+                    limit: parseInt(localStorage.getItem("listLimit") || "25", 10)
+                };
+                requests.push(
+                    fetch("/tool/8", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(t8Body)
+                    })
+                );
+            }
+
+            const [dataRes, settingsRes, t8Res] = await Promise.all(requests);
             const data = await dataRes.json();
             const settings = settingsRes.ok ? await settingsRes.json() : {};
+
+            if (isApe && t8Res && t8Res.ok) {
+                const t8Data = await t8Res.json();
+                const res8 = t8Data.result || {};
+                window.AppState.rawRisers = (res8.risers || []).slice();
+                window.AppState.rawFallers = (res8.fallers || []).slice();
+            }
+
             this.render(data.rows || [], settings);
         } catch (e) {
             container.innerHTML = `<div style="padding:16px; color:#f87171;">Failed to load screener: ${e}</div>`;
         }
     },
 
+
     render(rows, settings = {}) {
         const container = document.getElementById("results");
         const isApe = this.screener === "apestocks";
         const fmt = (v, dec = 1) => v != null ? Number(v).toFixed(dec) : "";
+
+        const risersSet = new Set((window.AppState.rawRisers || []).map(r => r.symbol));
+        const fallersSet = new Set((window.AppState.rawFallers || []).map(r => r.symbol));
 
         const wRev    = (settings.fund_rev    ?? "30").toString();
         const wMargin = (settings.fund_margin ?? "25").toString();
@@ -46,9 +76,16 @@ window.Tool12 = {
 
         const tableRows = rows.map(r => {
             if (isApe) {
+                const inRisers = risersSet.has(r.symbol);
+                const inFallers = fallersSet.has(r.symbol);
+                let indicator = "";
+                if (inRisers && inFallers) indicator = " ⚫";
+                else if (inRisers) indicator = " 🟢";
+                else if (inFallers) indicator = " 🔴";
+
                 return `
                     <tr>
-                        <td>${r.symbol}</td>
+                        <td>${r.symbol}${indicator}</td>
                         <td>${(r.name || "").substring(0, 28)}</td>
                         <td class="num">${r.price != null ? formatNumber(r.price) : ""}</td>
                         <td class="num ${(r.change_pct || 0) >= 0 ? "positive" : "negative"}">${r.change_pct != null ? r.change_pct.toFixed(2) + "%" : ""}</td>
