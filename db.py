@@ -259,17 +259,28 @@ def init_db():
         )
     """)
 
+# Add inside init_db() inside `with db_lock:`:
     cur.execute("""
         CREATE TABLE IF NOT EXISTS technicals (
             symbol TEXT PRIMARY KEY,
             ret_3m REAL,
             ret_6m REAL,
+            roc_3m_skip10 REAL,
+            roc_6m_skip21 REAL,
             dist_52w_high REAL,
             above_50ma INTEGER,
             pct_from_50ma REAL,
             above_200ma INTEGER,
             pct_from_200ma REAL,
             vol_20d REAL,
+            rsi_14 REAL,
+            macd_line REAL,
+            macd_signal REAL,
+            macd_hist REAL,
+            adx_14 REAL,
+            atr_pct_14 REAL,
+            rvol_20 REAL,
+            obv_slope_20 REAL,
             sector_rel_1d REAL,
             sector_rel_5d REAL,
             market_cap INTEGER,
@@ -278,6 +289,24 @@ def init_db():
             updated TEXT
         )
     """)
+
+    technical_extra_cols = [
+        ("roc_3m_skip10", "REAL"),
+        ("roc_6m_skip21", "REAL"),
+        ("rsi_14", "REAL"),
+        ("macd_line", "REAL"),
+        ("macd_signal", "REAL"),
+        ("macd_hist", "REAL"),
+        ("adx_14", "REAL"),
+        ("atr_pct_14", "REAL"),
+        ("rvol_20", "REAL"),
+        ("obv_slope_20", "REAL"),
+    ]
+    for col_name, col_type in technical_extra_cols:
+        try:
+            cur.execute(f"ALTER TABLE technicals ADD COLUMN {col_name} {col_type}")
+        except sqlite3.OperationalError:
+            pass
 
     cur.execute("""
         CREATE TABLE IF NOT EXISTS stock_scores (

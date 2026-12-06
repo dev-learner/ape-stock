@@ -6,10 +6,12 @@
 # - /screens/apestocks   ← new pure threshold screener
 # v2 schema.
 
+import sqlite3
 from datetime import datetime, timedelta
 from collections import defaultdict
-from flask import Blueprint, jsonify
-from db import get_db, get_setting
+from flask import Blueprint, jsonify, request
+from db import get_db, get_setting, DB_PATH
+
 
 bp = Blueprint("screens", __name__)
 
@@ -492,3 +494,226 @@ def apestocks_screen():
         "count": len(rows),
         "rows": rows
     })
+
+
+def _to_float(val, default=0.0):
+    try:
+        if val is None or str(val).strip() == "":
+            return default
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _percentile_map(items_by_sym, higher_is_better=True):
+    """Returns {symbol: score_0_to_100} using average rank percentiles."""
+    valid = [(sym, float(v)) for sym, v in items_by_sym.items() if v is not None]
+    if not valid:
+        return {}
+    if len(valid) == 1:
+        return {valid[0][0]: 50.0}
+
+    valid.sort(key=lambda x: x[1], reverse=higher_is_better)
+    n = len(valid)
+    scores = {}
+    i = 0
+    while i < n:
+        j = i
+        while j + 1 < n and valid[j + 1][1] == valid[i][1]:
+            j += 1
+        avg_rank = (i + j) / 2.0
+        pct = 100.0 * (1.0 - (avg_rank / (n - 1)))
+        for k in range(i, j + 1):
+            scores[valid[k][0]] = pct
+        i = j + 1
+    return scores
+
+def _rsi_continuation_score(rsi_val):
+    """Scores RSI(14) for 3-month momentum continuation (sweet spot ~60)."""
+    if rsi_val is None:
+        return None
+    r = float(rsi_val)
+    # Peaks at 100 around RSI=60, drops smoothly toward 0 at RSI=20 or RSI=95
+    score = 100.0 - abs(r - 60.0) * 2.5
+    return max(0.0, min(100.0, score))
+
+
+@bp.route("/screens/3mgapes")
+def screen_3mgapes():
+    """3MGApes 3-month technical screener using technicals snapshot and mg3_* settings."""
+    exch_param = (request.args.get("exch") or "ALL").strip().upper()
+    if exch_param not in ("ALL", "100", "250"):
+        exch_param = "ALL"
+
+    max_price = _to_float(get_setting("mg3_price", "0"), 0.0)
+    min_3m = _to_float(get_setting("mg3_3m", "0"), 0.0)
+    min_6m = _to_float(get_setting("mg3_6m", "0"), 0.0)
+
+    weights = {
+        "roc3m": max(0.0, _to_float(get_setting("mg3_w_roc3m", "20"), 20.0)),
+        "skip":  max(0.0, _to_float(get_setting("mg3_w_skip", "10"), 10.0)),
+        "ma":    max(0.0, _to_float(get_setting("mg3_w_ma", "25"), 25.0)),
+        "adx":   max(0.0, _to_float(get_setting("mg3_w_adx", "10"), 10.0)),
+        "accel": max(0.0, _to_float(get_setting("mg3_w_accel", "15"), 15.0)),
+        "w52":   max(0.0, _to_float(get_setting("mg3_w_52w", "10"), 10.0)),
+        "vol":   max(0.0, _to_float(get_setting("mg3_w_vol", "10"), 10.0)),
+    }
+    total_w = sum(weights.values())
+    if total_w <= 0:
+        weights = {"roc3m": 20.0, "skip": 10.0, "ma": 25.0, "adx": 10.0, "accel": 15.0, "w52": 10.0, "vol": 10.0}
+        total_w = 100.0
+
+    conn = sqlite3.connect(DB_PATH, timeout=30)
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+
+    cur.execute("""
+                SELECT
+                    t.symbol,
+                    t.ret_3m,
+                    t.ret_6m,
+                    t.roc_3m_skip10,
+                    t.roc_6m_skip21,
+                    t.dist_52w_high,
+                    t.above_50ma,
+                    t.pct_from_50ma,
+                    t.above_200ma,
+                    t.pct_from_200ma,
+                    t.vol_20d,
+                    t.rsi_14,
+                    t.macd_hist,
+                    t.adx_14,
+                    t.atr_pct_14,
+                    t.rvol_20,
+                    t.obv_slope_20,
+                    iq.name,
+                    f.sector,
+                    f.pe_trailing,
+                    f.pe_forward,
+                    f.price_to_book,
+                    f.dividend_yield,
+                    f.roe,
+                    f.profit_margin,
+                    f.revenue_growth,
+                    t.market_cap,
+                    ic.exch,
+                    cd.description
+                FROM technicals t
+                LEFT JOIN fundamentals f ON f.symbol = t.symbol
+                LEFT JOIN index_quotes iq ON iq.symbol = t.symbol
+                LEFT JOIN company_descriptions cd ON cd.symbol = t.symbol
+                LEFT JOIN (
+                    SELECT symbol, GROUP_CONCAT(DISTINCT index_key) AS exch
+                    FROM index_constituents
+                    GROUP BY symbol
+                ) ic ON ic.symbol = t.symbol
+            """)
+    
+    tech_rows = [dict(r) for r in cur.fetchall()]
+
+    # Latest close, prior close (for day %), and sparkline series from daily_closes
+    cur.execute("""
+        SELECT symbol, date, close
+        FROM daily_closes
+        WHERE close IS NOT NULL
+        ORDER BY symbol, date
+    """)
+    prices_by_sym = defaultdict(list)
+    for r in cur.fetchall():
+        prices_by_sym[r["symbol"]].append(float(r["close"]))
+
+    conn.close()
+
+    candidates = []
+    for row in tech_rows:
+        sym = row["symbol"]
+        series = prices_by_sym.get(sym, [])
+        price = series[-1] if series else None
+        prev_price = series[-2] if len(series) >= 2 else None
+        change_pct = ((price / prev_price - 1.0) * 100.0) if (price is not None and prev_price) else None
+
+        exch_val = str(row.get("exch") or "").strip()
+        if exch_param != "ALL" and exch_val != exch_param:
+            continue
+
+        if max_price > 0 and (price is None or price > max_price):
+            continue
+        if min_3m != 0 and (row["ret_3m"] is None or row["ret_3m"] < min_3m):
+            continue
+        if min_6m != 0 and (row["ret_6m"] is None or row["ret_6m"] < min_6m):
+            continue
+
+        row["price"] = price
+        row["change_pct"] = change_pct
+        row["exch"] = exch_val
+        row["prices"] = series
+        candidates.append(row)
+
+    if not candidates:
+            return jsonify({"rows": []})
+
+    # Build percentile maps across filtered candidates
+    p_roc3m = _percentile_map({r["symbol"]: r["ret_3m"] for r in candidates}, True)
+    p_skip10 = _percentile_map({r["symbol"]: r["roc_3m_skip10"] for r in candidates}, True)
+    p_skip21 = _percentile_map({r["symbol"]: r["roc_6m_skip21"] for r in candidates}, True)
+    p_ma50 = _percentile_map({r["symbol"]: r["pct_from_50ma"] for r in candidates}, True)
+    p_ma200 = _percentile_map({r["symbol"]: r["pct_from_200ma"] for r in candidates}, True)
+    p_adx = _percentile_map({r["symbol"]: r["adx_14"] for r in candidates}, True)
+    p_macd = _percentile_map({r["symbol"]: r["macd_hist"] for r in candidates}, True)
+    p_rsi = _percentile_map({r["symbol"]: _rsi_continuation_score(r["rsi_14"]) for r in candidates}, True)
+    p_52w = _percentile_map({r["symbol"]: r["dist_52w_high"] for r in candidates}, True)
+    p_rvol = _percentile_map({r["symbol"]: r["rvol_20"] for r in candidates}, True)
+    p_obv = _percentile_map({r["symbol"]: r["obv_slope_20"] for r in candidates}, True)
+    p_atr_low = _percentile_map({r["symbol"]: r["atr_pct_14"] for r in candidates}, False)
+    p_vol20_low = _percentile_map({r["symbol"]: r["vol_20d"] for r in candidates}, False)
+
+    def blend(sym, keys_and_maps):
+        parts = []
+        for mp in keys_and_maps:
+            v = mp.get(sym)
+            if v is not None:
+                parts.append(v)
+        return (sum(parts) / len(parts)) if parts else None
+
+    results = []
+    for r in candidates:
+        sym = r["symbol"]
+
+        s_roc3m = p_roc3m.get(sym)
+        s_skip = blend(sym, [p_skip10, p_skip21])
+
+        ma_parts = [v for v in (p_ma50.get(sym), p_ma200.get(sym)) if v is not None]
+        s_ma = (sum(ma_parts) / len(ma_parts)) if ma_parts else None
+        if s_ma is not None:
+            ma_bonus = (2.5 if r.get("above_50ma") else 0.0) + (2.5 if r.get("above_200ma") else 0.0)
+            s_ma = min(100.0, s_ma + ma_bonus)
+
+        s_adx = p_adx.get(sym)
+        s_accel = blend(sym, [p_macd, p_rsi])
+        s_52w = p_52w.get(sym)
+        s_vol = blend(sym, [p_rvol, p_obv, p_atr_low, p_vol20_low])
+
+        component_scores = {
+            "roc3m": s_roc3m,
+            "skip": s_skip,
+            "ma": s_ma,
+            "adx": s_adx,
+            "accel": s_accel,
+            "w52": s_52w,
+            "vol": s_vol,
+        }
+
+        weighted_sum = 0.0
+        used_weight = 0.0
+        for k, w in weights.items():
+            sc = component_scores.get(k)
+            if sc is not None and w > 0:
+                weighted_sum += sc * w
+                used_weight += w
+
+        mg3_score = (weighted_sum / used_weight) if used_weight > 0 else 0.0
+        r["mg3_score"] = round(mg3_score, 2)
+        results.append(r)
+
+    results.sort(key=lambda x: x["mg3_score"], reverse=True)
+    return jsonify({"rows": results})

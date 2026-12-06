@@ -1,16 +1,31 @@
 # routes_settings.py
 # Settings get/save routes.
-# Includes Recovery Screen parameters and Weightings with defaults.
+# Includes Recovery Screen parameters, Weightings, and 3MGApes parameters with defaults.
 
 from flask import Blueprint, render_template, request, jsonify
 from db import get_setting, set_setting
 
 bp = Blueprint("settings", __name__)
 
+MG3_DEFAULTS = {
+    "mg3_price": "0",
+    "mg3_3m": "0",
+    "mg3_6m": "0",
+    "mg3_w_roc3m": "20",
+    "mg3_w_skip": "10",
+    "mg3_w_ma": "25",
+    "mg3_w_adx": "10",
+    "mg3_w_accel": "15",
+    "mg3_w_52w": "10",
+    "mg3_w_vol": "10",
+}
+
+
 @bp.route("/settings")
 def settings():
     """Render the settings page."""
     return render_template("settings.html")
+
 
 @bp.route("/settings/save", methods=["POST"])
 def settings_save():
@@ -46,16 +61,20 @@ def settings_save():
         "weight_base", "weight_ta", "weight_fund",
         "weight_persistence", "weight_recovery",
         # Growth screener internal weights
-        "fund_rev", "fund_margin", "fund_roe", "fund_pe", "fund_pb", "fund_div",
+        "fund_style", "fund_rev", "fund_margin", "fund_roe", "fund_pe", "fund_pb", "fund_div",
         # ApeStocks thresholds
-        "ape_price", "ape_3m", "ape_6m", "ape_50ma", "ape_200ma", "ape_52w", "ape_mcap"
+        "ape_price", "ape_3m", "ape_6m", "ape_50ma", "ape_200ma", "ape_52w", "ape_mcap",
+        # 3MGApes filters & weights
+        *MG3_DEFAULTS.keys(),
     ):
         if key in data and data[key] is not None:
             set_setting(key, str(data[key]))
 
     # If any weight changed, recalculate composite immediately
-    weight_keys = ("weight_base", "weight_ta", "weight_fund",
-                   "weight_persistence", "weight_recovery")
+    weight_keys = (
+        "weight_base", "weight_ta", "weight_fund",
+        "weight_persistence", "weight_recovery"
+    )
     if any(k in data for k in weight_keys):
         try:
             from scripts.update_composite_score import run_composite_update
@@ -81,12 +100,13 @@ def settings_get():
         "weight_fund": "25",
         "weight_persistence": "10",
         "weight_recovery": "10",
+        **MG3_DEFAULTS,
     }
     for key, val in defaults.items():
         if get_setting(key) is None:
             set_setting(key, val)
 
-    return jsonify({
+    payload = {
         "tracker_close_target": get_setting("tracker_close_target", "3"),
         "listLimit": get_setting("listLimit", "25"),
         "riserPct": get_setting("riserPct", "3"),
@@ -123,6 +143,7 @@ def settings_get():
         "weight_fund": get_setting("weight_fund", "25"),
         "weight_persistence": get_setting("weight_persistence", "10"),
         "weight_recovery": get_setting("weight_recovery", "10"),
+        "fund_style": get_setting("fund_style", "growth"),
         "fund_rev": get_setting("fund_rev", "30"),
         "fund_margin": get_setting("fund_margin", "25"),
         "fund_roe": get_setting("fund_roe", "20"),
@@ -136,4 +157,8 @@ def settings_get():
         "ape_200ma": get_setting("ape_200ma", "15"),
         "ape_52w": get_setting("ape_52w", "10"),
         "ape_mcap": get_setting("ape_mcap", "1000"),
-    })
+    }
+    for k, default_val in MG3_DEFAULTS.items():
+        payload[k] = get_setting(k, default_val)
+
+    return jsonify(payload)

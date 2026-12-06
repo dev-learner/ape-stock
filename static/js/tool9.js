@@ -42,7 +42,17 @@ window.Tool9 = {
         fund_roe: "20",
         fund_pe: "15",
         fund_pb: "5",
-        fund_div: "5"
+        fund_div: "5",
+        mg3_price: "0",
+        mg3_3m: "0",
+        mg3_6m: "0",
+        mg3_w_roc3m: "20",
+        mg3_w_skip: "10",
+        mg3_w_ma: "25",
+        mg3_w_adx: "10",
+        mg3_w_accel: "15",
+        mg3_w_52w: "10",
+        mg3_w_vol: "10"
     },
 
     FUND_DEFAULTS: {
@@ -51,6 +61,47 @@ window.Tool9 = {
         income:   { rev: 10, margin: 15, roe: 20, pe: 15, pb: 10, div: 30 },
         quality:  { rev: 15, margin: 25, roe: 30, pe: 15, pb: 10, div: 5 }
     },
+
+    activeMg3Preset: "ALL",
+
+        MG3_DEFAULTS: {
+            "250": {
+                mg3_price: "0",
+                mg3_3m: "8",
+                mg3_6m: "12",
+                mg3_w_roc3m: "25",
+                mg3_w_skip: "15",
+                mg3_w_ma: "20",
+                mg3_w_adx: "10",
+                mg3_w_accel: "15",
+                mg3_w_52w: "10",
+                mg3_w_vol: "5"
+            },
+            "100": {
+                mg3_price: "0",
+                mg3_3m: "5",
+                mg3_6m: "8",
+                mg3_w_roc3m: "20",
+                mg3_w_skip: "10",
+                mg3_w_ma: "25",
+                mg3_w_adx: "10",
+                mg3_w_accel: "15",
+                mg3_w_52w: "15",
+                mg3_w_vol: "5"
+            },
+            "ALL": {
+                mg3_price: "0",
+                mg3_3m: "0",
+                mg3_6m: "0",
+                mg3_w_roc3m: "20",
+                mg3_w_skip: "10",
+                mg3_w_ma: "25",
+                mg3_w_adx: "10",
+                mg3_w_accel: "15",
+                mg3_w_52w: "10",
+                mg3_w_vol: "10"
+            }
+        },
 
     async show() {
         const container = document.getElementById("results");
@@ -233,6 +284,41 @@ window.Tool9 = {
                         </div>
                     </div>
 
+                    <div class="card">
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                            <h3 style="margin:0;">3MGApes (3-Month Technical)</h3>
+                            <div style="display:flex; gap:4px;">
+                                <button type="button" class="mini-btn mg3-preset" data-preset="100">100</button>
+                                <button type="button" class="mini-btn mg3-preset" data-preset="250">250</button>
+                                <button type="button" class="mini-btn mg3-preset active" data-preset="ALL">All</button>
+                            </div>
+                        </div>
+                        <p class="hint" style="font-size:0.85em; color:#94a3b8; margin-top:0;">Weights should total 100. Set filters to 0 to disable.</p>
+                        <label>Max Price</label>
+                        <input type="number" id="mg3Price" min="0" step="10">
+                        <label>Min 3m %</label>
+                        <input type="number" id="mg3_3m" step="1">
+                        <label>Min 6m %</label>
+                        <input type="number" id="mg3_6m" step="1">
+                        <label>3m Return Weight</label>
+                        <input type="number" id="mg3WRoc3m" min="0" max="100" step="1">
+                        <label>Skip-ROC Weight</label>
+                        <input type="number" id="mg3WSkip" min="0" max="100" step="1">
+                        <label>50/200 MA Weight</label>
+                        <input type="number" id="mg3WMa" min="0" max="100" step="1">
+                        <label>ADX(14) Weight</label>
+                        <input type="number" id="mg3WAdx" min="0" max="100" step="1">
+                        <label>MACD/RSI Weight</label>
+                        <input type="number" id="mg3WAccel" min="0" max="100" step="1">
+                        <label>52w High Weight</label>
+                        <input type="number" id="mg3W52w" min="0" max="100" step="1">
+                        <label>Vol/ATR Weight</label>
+                        <input type="number" id="mg3WVol" min="0" max="100" step="1">
+                        <div style="text-align:right; margin-top:12px;">
+                            <button class="mini-btn restore" data-section="mg3apes">Restore Defaults</button>
+                        </div>
+                    </div>
+
                 </div>
             </div>`;
 
@@ -254,6 +340,34 @@ window.Tool9 = {
         set("fundDiv", d.div);
     },
 
+    applyMg3Preset(preset) {
+            const keyPreset = this.MG3_DEFAULTS[preset] ? preset : "ALL";
+            this.activeMg3Preset = keyPreset;
+            const d = this.MG3_DEFAULTS[keyPreset];
+
+            const fields = {
+                mg3Price: "mg3_price",
+                mg3_3m: "mg3_3m",
+                mg3_6m: "mg3_6m",
+                mg3WRoc3m: "mg3_w_roc3m",
+                mg3WSkip: "mg3_w_skip",
+                mg3WMa: "mg3_w_ma",
+                mg3WAdx: "mg3_w_adx",
+                mg3WAccel: "mg3_w_accel",
+                mg3W52w: "mg3_w_52w",
+                mg3WVol: "mg3_w_vol"
+            };
+
+            Object.entries(fields).forEach(([id, key]) => {
+                const el = document.getElementById(id);
+                if (el && d[key] != null) el.value = d[key];
+            });
+
+            document.querySelectorAll(".mg3-preset").forEach(btn => {
+                btn.classList.toggle("active", btn.dataset.preset === keyPreset);
+            });
+        },
+            
     bindEvents() {
         document.getElementById("saveBtn").onclick = () => this.saveSettings();
 
@@ -263,6 +377,10 @@ window.Tool9 = {
 
         document.getElementById("fundStyle")?.addEventListener("change", (e) => {
             this.loadFundDefaults(e.target.value);
+        });
+
+        document.querySelectorAll(".mg3-preset").forEach(btn => {
+            btn.onclick = () => this.applyMg3Preset(btn.dataset.preset);
         });
     },
 
@@ -323,6 +441,17 @@ window.Tool9 = {
             set("fundPb", "fund_pb");
             set("fundDiv", "fund_div");
 
+            set("mg3Price", "mg3_price");
+            set("mg3_3m", "mg3_3m");
+            set("mg3_6m", "mg3_6m");
+            set("mg3WRoc3m", "mg3_w_roc3m");
+            set("mg3WSkip", "mg3_w_skip");
+            set("mg3WMa", "mg3_w_ma");
+            set("mg3WAdx", "mg3_w_adx");
+            set("mg3WAccel", "mg3_w_accel");
+            set("mg3W52w", "mg3_w_52w");
+            set("mg3WVol", "mg3_w_vol");
+
             const useVal = document.getElementById("useValuation");
             if (useVal) useVal.checked = (merged.use_valuation === "1");
         } catch (e) {
@@ -340,7 +469,8 @@ window.Tool9 = {
             rsi: ["rsiOversold", "rsiOverbought", "rsiLength"],
             recovery: ["recLookbackMonths", "recMinDrawdown", "recMinBounce", "recRequire50ma", "recMinMcap", "recMinPrice"],
             weightings: ["weightBase", "weightTa", "weightFund", "weightPersistence", "weightRecovery"],
-            fundstyle: ["fundStyle", "fundRev", "fundMargin", "fundRoe", "fundPe", "fundPb", "fundDiv"]
+            fundstyle: ["fundStyle", "fundRev", "fundMargin", "fundRoe", "fundPe", "fundPb", "fundDiv"],
+            mg3apes: ["mg3Price", "mg3_3m", "mg3_6m", "mg3WRoc3m", "mg3WSkip", "mg3WMa", "mg3WAdx", "mg3WAccel", "mg3W52w", "mg3WVol"]
         };
         const ids = map[section] || [];
         ids.forEach(id => {
@@ -350,6 +480,10 @@ window.Tool9 = {
         });
         if (section === "fundstyle") {
             this.loadFundDefaults(document.getElementById("fundStyle").value);
+        }
+        
+        if (section === "mg3apes") {
+            this.applyMg3Preset(this.activeMg3Preset);
         }
     },
 
@@ -361,7 +495,15 @@ window.Tool9 = {
             fundRoe: "fund_roe",
             fundPe: "fund_pe",
             fundPb: "fund_pb",
-            fundDiv: "fund_div"
+            fundDiv: "fund_div",
+            mg3Price: "mg3_price",
+            mg3WRoc3m: "mg3_w_roc3m",
+            mg3WSkip: "mg3_w_skip",
+            mg3WMa: "mg3_w_ma",
+            mg3WAdx: "mg3_w_adx",
+            mg3WAccel: "mg3_w_accel",
+            mg3W52w: "mg3_w_52w",
+            mg3WVol: "mg3_w_vol"
         };
         return map[id] || id.replace(/([A-Z])/g, "_$1").toLowerCase();
     },
@@ -409,7 +551,17 @@ window.Tool9 = {
             fund_roe: document.getElementById("fundRoe").value,
             fund_pe: document.getElementById("fundPe").value,
             fund_pb: document.getElementById("fundPb").value,
-            fund_div: document.getElementById("fundDiv").value
+            fund_div: document.getElementById("fundDiv").value,
+            mg3_price: document.getElementById("mg3Price").value,
+            mg3_3m: document.getElementById("mg3_3m").value,
+            mg3_6m: document.getElementById("mg3_6m").value,
+            mg3_w_roc3m: document.getElementById("mg3WRoc3m").value,
+            mg3_w_skip: document.getElementById("mg3WSkip").value,
+            mg3_w_ma: document.getElementById("mg3WMa").value,
+            mg3_w_adx: document.getElementById("mg3WAdx").value,
+            mg3_w_accel: document.getElementById("mg3WAccel").value,
+            mg3_w_52w: document.getElementById("mg3W52w").value,
+            mg3_w_vol: document.getElementById("mg3WVol").value
         };
 
         try {
