@@ -107,7 +107,7 @@ window.Tool12 = {
 
             const selectedParams = isMg3 ? [
                 ["Exch", this.exchFilter],
-                ["Max Price", mg3Price],
+                ["Max Price", Number(mg3Price) > 0 ? mg3Price : "Off"],
                 ["Min 3m %", mg3_3m],
                 ["Min 6m %", mg3_6m],
                 ["W:3m", mg3WRoc3m],
@@ -300,6 +300,7 @@ window.Tool12 = {
                 exchSelect.addEventListener("click", e => e.stopPropagation());
                 exchSelect.addEventListener("change", e => {
                     this.exchFilter = e.target.value;
+                    if (window.Tool9) window.Tool9.activeMg3Preset = this.exchFilter;
                     this.render(rows, settings);
                 });
             }

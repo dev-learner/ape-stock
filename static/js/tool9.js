@@ -44,15 +44,15 @@ window.Tool9 = {
         fund_pb: "5",
         fund_div: "5",
         mg3_price: "0",
-        mg3_3m: "0",
-        mg3_6m: "0",
-        mg3_w_roc3m: "20",
+        mg3_3m: "10",
+        mg3_6m: "15",
+        mg3_w_roc3m: "25",
         mg3_w_skip: "10",
         mg3_w_ma: "25",
         mg3_w_adx: "10",
-        mg3_w_accel: "15",
-        mg3_w_52w: "10",
-        mg3_w_vol: "10"
+        mg3_w_accel: "12",
+        mg3_w_52w: "8",
+        mg3_w_vol: "8"
     },
 
     FUND_DEFAULTS: {
@@ -64,44 +64,45 @@ window.Tool9 = {
 
     activeMg3Preset: "ALL",
 
-        MG3_DEFAULTS: {
-            "250": {
-                mg3_price: "0",
-                mg3_3m: "8",
-                mg3_6m: "12",
-                mg3_w_roc3m: "25",
-                mg3_w_skip: "15",
-                mg3_w_ma: "20",
-                mg3_w_adx: "10",
-                mg3_w_accel: "15",
-                mg3_w_52w: "10",
-                mg3_w_vol: "5"
-            },
-            "100": {
-                mg3_price: "0",
-                mg3_3m: "5",
-                mg3_6m: "8",
-                mg3_w_roc3m: "20",
-                mg3_w_skip: "10",
-                mg3_w_ma: "25",
-                mg3_w_adx: "10",
-                mg3_w_accel: "15",
-                mg3_w_52w: "15",
-                mg3_w_vol: "5"
-            },
-            "ALL": {
-                mg3_price: "0",
-                mg3_3m: "0",
-                mg3_6m: "0",
-                mg3_w_roc3m: "20",
-                mg3_w_skip: "10",
-                mg3_w_ma: "25",
-                mg3_w_adx: "10",
-                mg3_w_accel: "15",
-                mg3_w_52w: "10",
-                mg3_w_vol: "10"
-            }
+    // In window.Tool9.MG3_DEFAULTS:
+    MG3_DEFAULTS: {
+        "250": {
+            mg3_price: "0",
+            mg3_3m: "10",
+            mg3_6m: "15",
+            mg3_w_roc3m: "25",
+            mg3_w_skip: "10",
+            mg3_w_ma: "25",
+            mg3_w_adx: "10",
+            mg3_w_accel: "12",
+            mg3_w_52w: "8",
+            mg3_w_vol: "8"
         },
+        "100": {
+            mg3_price: "0",
+            mg3_3m: "10",
+            mg3_6m: "15",
+            mg3_w_roc3m: "25",
+            mg3_w_skip: "10",
+            mg3_w_ma: "25",
+            mg3_w_adx: "10",
+            mg3_w_accel: "12",
+            mg3_w_52w: "8",
+            mg3_w_vol: "8"
+        },
+        "ALL": {
+            mg3_price: "0",
+            mg3_3m: "10",
+            mg3_6m: "15",
+            mg3_w_roc3m: "25",
+            mg3_w_skip: "10",
+            mg3_w_ma: "25",
+            mg3_w_adx: "10",
+            mg3_w_accel: "12",
+            mg3_w_52w: "8",
+            mg3_w_vol: "8"
+        }
+    },
 
     async show() {
         const container = document.getElementById("results");
@@ -294,6 +295,12 @@ window.Tool9 = {
                             </div>
                         </div>
                         <p class="hint" style="font-size:0.85em; color:#94a3b8; margin-top:0;">Weights should total 100. Set filters to 0 to disable.</p>
+                        <label>Exchange</label>
+                        <select id="mg3Exch">
+                            <option value="ALL">All (100 &amp; 250)</option>
+                            <option value="100">FTSE 100</option>
+                            <option value="250">FTSE 250</option>
+                        </select>
                         <label>Max Price</label>
                         <input type="number" id="mg3Price" min="0" step="10">
                         <label>Min 3m %</label>
@@ -345,6 +352,9 @@ window.Tool9 = {
             this.activeMg3Preset = keyPreset;
             const d = this.MG3_DEFAULTS[keyPreset];
 
+            const exchEl = document.getElementById("mg3Exch");
+            if (exchEl) exchEl.value = keyPreset;
+
             const fields = {
                 mg3Price: "mg3_price",
                 mg3_3m: "mg3_3m",
@@ -378,6 +388,10 @@ window.Tool9 = {
         document.getElementById("fundStyle")?.addEventListener("change", (e) => {
             this.loadFundDefaults(e.target.value);
         });
+
+        document.getElementById("mg3Exch")?.addEventListener("change", (e) => {
+            this.applyMg3Preset(e.target.value);
+        });        
 
         document.querySelectorAll(".mg3-preset").forEach(btn => {
             btn.onclick = () => this.applyMg3Preset(btn.dataset.preset);
@@ -484,6 +498,7 @@ window.Tool9 = {
         
         if (section === "mg3apes") {
             this.applyMg3Preset(this.activeMg3Preset);
+            this.saveSettings();
         }
     },
 
