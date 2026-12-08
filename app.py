@@ -1,6 +1,6 @@
 # app.py
 import threading
-from flask import Flask
+from flask import Flask, send_from_directory
 from db import init_db
 from background import catchup_daily_closes, background_updater
 from routes_core import bp as core_bp
@@ -36,6 +36,13 @@ app.register_blueprint(holdings_bp)
 app.register_blueprint(portfolio_bp)
 app.register_blueprint(grokit_bp)
 app.register_blueprint(screens_bp)
+
+DUMP_SAVE_DIR = Path(__file__).resolve().parent / "dump-save"
+
+@app.route("/rules")
+def rules_page():
+    return send_from_directory(DUMP_SAVE_DIR, "rules.html")
+
 
 def _needs_run(key, hours=20):
     """Return True if the given app_settings timestamp is missing or older than `hours`."""

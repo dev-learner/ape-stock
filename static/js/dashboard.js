@@ -54,6 +54,7 @@ window.Dashboard = {
                 <!-- Notes -->
                 <div class="card" id="notes-card">
                     <h3>Notes</h3>
+                    <h3><a href="/rules" target="_blank" rel="noopener">3MGApesAct Action Rules</a></h3>
                     <div id="notes-display" style="white-space:pre-wrap; min-height:80px; font-size:0.9rem; line-height:1.45;">${this.escapeHtml(savedNotes) || "<span style='color:#666;'>No notes yet.</span>"}</div>
                     <textarea id="notes-edit" style="display:none; width:100%; min-height:120px; background:#0d1b2a; color:white; border:1px solid rgba(255,255,255,0.15); border-radius:4px; padding:8px; font-family:inherit; font-size:0.9rem; resize:vertical;">${savedNotes}</textarea>
                     <div style="text-align:right; margin-top:8px;">

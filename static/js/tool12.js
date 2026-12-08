@@ -2,9 +2,26 @@
 // Tool 12 — Pure Screeners
 // Growth + ApeStocks + 3MGApes
 
+function renderActionBadge(action) {
+    const map = {
+        BUY:        { cls: "act-buy",  label: "Buy" },
+        ACCUMULATE: { cls: "act-acc",  label: "Acc." },
+        HOLD:       { cls: "act-hold", label: "Hold" },
+        REDUCE:     { cls: "act-red",  label: "Red." },
+        SELL:       { cls: "act-sell", label: "Sell" },
+    };
+    const item = map[String(action || "").trim().toUpperCase()];
+    if (!item) {
+        return `<td style="text-align:center; color:#64748b;">&mdash;</td>`;
+    }
+    return `<td style="text-align:center;"><span class="act-badge ${item.cls}">${item.label}</span></td>`;
+}
+
 window.Tool12 = {
     screener: "growth",
     exchFilter: "ALL",
+    flashLocked: false,
+    snapshotUpdatedAt: null,
 
     async show() {
         const container = document.getElementById("results");
@@ -14,11 +31,15 @@ window.Tool12 = {
         const isMg3 = this.screener === "3mgapes";
         const useTechTable = isApe || isMg3;
 
-        const endpoint = isApe
+        const baseEndpoint = isApe
             ? "/screens/apestocks"
             : isMg3
                 ? "/screens/3mgapes"
                 : "/screens/growth";
+
+        const endpoint = isMg3 && this.exchFilter && this.exchFilter !== "ALL"
+            ? `${baseEndpoint}?exch=${encodeURIComponent(this.exchFilter)}`
+            : baseEndpoint;
 
         try {
             const requests = [
@@ -42,6 +63,10 @@ window.Tool12 = {
             }
 
             const [dataRes, settingsRes, t8Res] = await Promise.all(requests);
+            if (!dataRes.ok) {
+                throw new Error(`Screener request failed (${dataRes.status})`);
+            }
+
             const data = await dataRes.json();
             const settings = settingsRes.ok ? await settingsRes.json() : {};
             if (settingsRes.ok) {
@@ -66,6 +91,7 @@ window.Tool12 = {
             return rows;
         }
         return rows.filter(r => {
+            if (r.action) return true;
             const ex = (r.exch || "").toString();
             return ex === this.exchFilter || ex.split("/").includes(this.exchFilter);
         });
@@ -77,6 +103,21 @@ window.Tool12 = {
             const isMg3 = this.screener === "3mgapes";
             const useTechTable = isApe || isMg3;
             const fmt = (v, dec = 1) => v != null ? Number(v).toFixed(dec) : "";
+
+            const renderActionCell = (action) => {
+                const map = {
+                    BUY:        { cls: "act-buy",  label: "Buy" },
+                    ACCUMULATE: { cls: "act-acc",  label: "Acc." },
+                    HOLD:       { cls: "act-hold", label: "Hold" },
+                    REDUCE:     { cls: "act-red",  label: "Red." },
+                    SELL:       { cls: "act-sell", label: "Sell" }
+                };
+                const item = map[String(action || "").trim().toUpperCase()];
+                if (!item) {
+                    return `<td style="text-align:center; color:#64748b;">&mdash;</td>`;
+                }
+                return `<td style="text-align:center;"><span class="act-badge ${item.cls}">${item.label}</span></td>`;
+            };
 
             const visibleRows = this.getFilteredRows(rows);
 
@@ -151,8 +192,8 @@ window.Tool12 = {
                         ? `<td>${r.exch || ""}</td>`
                         : "";
 
-                    const scoreCell = isMg3
-                        ? `<td class="num">${fmt(r.mg3_score, 1)}</td>`
+                    const scoreAndActionCells = isMg3
+                        ? `<td class="num">${fmt(r.mg3_score, 1)}</td>${renderActionCell(r.action)}`
                         : "";
 
                     return `
@@ -160,7 +201,7 @@ window.Tool12 = {
                             <td>${r.symbol}${indicator}</td>
                             <td>${(r.name || "").substring(0, 28)}</td>
                             ${exchCell}
-                            ${scoreCell}
+                            ${scoreAndActionCells}
                             <td class="num">${r.price != null ? formatNumber(r.price) : ""}</td>
                             <td class="num ${(r.change_pct || 0) >= 0 ? "positive" : "negative"}">${r.change_pct != null ? r.change_pct.toFixed(2) + "%" : ""}</td>
                             <td class="num">${fmt(r.ret_3m, 1)}</td>
@@ -214,6 +255,7 @@ window.Tool12 = {
                 <th data-key="market_cap" class="num">Mkt Cap</th>
             ` : isMg3 ? `
                 <th data-key="mg3_score" class="num" title="Weights: 3m=${mg3WRoc3m}, Skip=${mg3WSkip}, MA=${mg3WMa}, ADX=${mg3WAdx}, Accel=${mg3WAccel}, 52w=${mg3W52w}, Vol=${mg3WVol}">3M Score</th>
+                <th data-key="action" style="text-align:center;">Action</th>
                 <th data-key="price" class="num">Price<br>
                     <input type="number" id="mg3-price" value="${mg3Price}" step="10" style="width:60px; font-size:0.8rem;" title="Exclude stocks above this price"></th>
                 <th data-key="change_pct" class="num">Day %</th>
@@ -252,7 +294,6 @@ window.Tool12 = {
                             <option value="apestocks" ${this.screener === "apestocks" ? "selected" : ""}>ApeStocks</option>
                             <option value="3mgapes" ${this.screener === "3mgapes" ? "selected" : ""}>3MGApes</option>
                         </select>
-                        <!-- PLACE HERE: right after #screener-select -->
                         <span id="selected-on" style="font-size:18px; color:#94a3b8;">Metrics: ${selectedOnText}</span>
                     </div>
                     <div style="display:flex; gap:8px;">
@@ -274,7 +315,7 @@ window.Tool12 = {
                         </tr>
                     </thead>
                     <tbody>
-                        ${tableRows || `<tr><td colspan="15">No data.</td></tr>`}
+                        ${tableRows || `<tr><td colspan="16">No data.</td></tr>`}
                     </tbody>
                 </table>
                 <div id="spark-modal" class="modal-overlay">
@@ -355,7 +396,9 @@ window.Tool12 = {
 
             document.getElementById("screener-select")?.addEventListener("change", e => {
                 this.screener = e.target.value;
-                if (this.screener !== "3mgapes") this.exchFilter = "ALL";
+                if (this.screener !== "3mgapes") {
+                    this.exchFilter = "ALL";
+                }
                 this.show();
             });
 
@@ -605,3 +648,30 @@ window.Tool12 = {
         });
     }
 };
+
+// Place this right after `window.Tool12 = { ... };` in tool12.js
+document.addEventListener("click", async (e) => {
+    const lockBtn = e.target.closest("#toggle-flash-lock");
+    if (!lockBtn || !window.Tool12) return;
+
+    e.preventDefault();
+    const nextLocked = !window.Tool12.flashLocked;
+    lockBtn.disabled = true;
+
+    try {
+        const res = await fetch("/screens/3mgapes/lock", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ locked: nextLocked })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        const out = await res.json();
+        window.Tool12.flashLocked = Boolean(out.flash_locked);
+        await window.Tool12.show();
+    } catch (err) {
+        console.error("Failed to toggle flash lock:", err);
+    } finally {
+        lockBtn.disabled = false;
+    }
+});

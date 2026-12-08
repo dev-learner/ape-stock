@@ -683,3 +683,43 @@ canvas.spark {
     opacity: 0.4;
     cursor: not-allowed;
 }
+
+.act-badge {
+    display: inline-block;
+    min-width: 44px;
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-size: 0.76rem;
+    font-weight: 700;
+    text-align: center;
+    letter-spacing: 0.02em;
+    border: 2px solid transparent;
+    line-height: 1.25;
+    user-select: none;
+}
+
+.act-buy, .act-acc {
+    background: #14532d;
+    color: #bbf7d0;
+    border-color: #22c55e;
+    box-shadow: inset 0 0 0 1px rgba(187, 247, 208, 0.25);
+}
+
+.act-hold {
+    background: #1e3a8a;
+    color: #dbeafe;
+    border-color: #3b82f6;
+    box-shadow: inset 0 0 0 1px rgba(219, 234, 254, 0.25);
+}
+
+.act-sell, .act-red {
+    background: #7f1d1d;
+    color: #fecaca;
+    border-color: #ef4444;
+    box-shadow: inset 0 0 0 1px rgba(254, 202, 202, 0.25);
+}
+
+.act-acc, .act-red {
+    border-style: dashed;
+}
+

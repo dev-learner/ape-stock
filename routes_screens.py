@@ -7,11 +7,11 @@
 # v2 schema.
 
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime, timezone, timedelta
 from collections import defaultdict
 from flask import Blueprint, jsonify, request
 from db import get_db, get_setting, DB_PATH
-
+import json
 
 bp = Blueprint("screens", __name__)
 
@@ -537,6 +537,125 @@ def _rsi_continuation_score(rsi_val):
     score = 100.0 - abs(r - 60.0) * 2.5
     return max(0.0, min(100.0, score))
 
+def _safe_float(val, default=None):
+    if val is None or val == "":
+        return default
+    try:
+        num = float(val)
+        return num if num == num else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _load_open_holdings_map(cur):
+    """Return {symbol: {"avg_entry_price": float, "total_notional": float}} for open lots."""
+    cols = {row[1] for row in cur.execute("PRAGMA table_info(holdings)").fetchall()}
+    if not cols or "symbol" not in cols:
+        return {}
+
+    shares_expr = "shares" if "shares" in cols else "0"
+    for cand in ("avg_entry_price", "entry_price", "buy_price", "price"):
+        if cand in cols:
+            entry_expr = cand
+            break
+    else:
+        entry_expr = "0"
+
+    notional_expr = "notional" if "notional" in cols else "0"
+    where_sql = "WHERE lower(COALESCE(status, 'open')) = 'open'" if "status" in cols else ""
+
+    rows = cur.execute(f"""
+        SELECT symbol, {shares_expr}, {entry_expr}, {notional_expr}
+        FROM holdings
+        {where_sql}
+    """).fetchall()
+
+    grouped = {}
+    for sym, shares, avg_entry, notional in rows:
+        if not sym:
+            continue
+        key = str(sym).strip().upper()
+        s = _safe_float(shares, 0.0) or 0.0
+        entry = _safe_float(avg_entry, 0.0) or 0.0
+        notl = _safe_float(notional, 0.0) or 0.0
+
+        rec = grouped.setdefault(
+            key,
+            {"weighted_entry": 0.0, "shares_sum": 0.0, "entries": [], "total_notional": 0.0},
+        )
+        if entry > 0:
+            rec["entries"].append(entry)
+            if s > 0:
+                rec["weighted_entry"] += entry * s
+                rec["shares_sum"] += s
+        rec["total_notional"] += max(0.0, notl)
+
+    out = {}
+    for key, rec in grouped.items():
+        if rec["shares_sum"] > 0:
+            avg_price = rec["weighted_entry"] / rec["shares_sum"]
+        elif rec["entries"]:
+            avg_price = sum(rec["entries"]) / len(rec["entries"])
+        else:
+            avg_price = 0.0
+        out[key] = {
+            "avg_entry_price": avg_price,
+            "total_notional": rec["total_notional"],
+        }
+    return out
+
+
+def _compute_mg3_action(row, holdings_map, base_notional=500.0):
+    sym = (row.get("symbol") or "").strip().upper()
+    price = row.get("price")
+    score = row.get("mg3_score")
+    above_50ma = row.get("above_50ma")
+    above_200ma = row.get("above_200ma")
+    pos = holdings_map.get(sym)
+
+    # Unowned position -> only BUY can trigger
+    if not pos:
+        if (
+            price is not None
+            and score is not None
+            and float(score) >= 70.0
+            and bool(above_50ma) is True
+        ):
+            return "BUY"
+        return ""
+
+    avg_entry = float(pos.get("avg_entry_price") or 0.0)
+    total_notional = float(pos.get("total_notional") or 0.0)
+    gain_pct = ((float(price) - avg_entry) / avg_entry * 100.0) if (price is not None and avg_entry > 0) else 0.0
+
+    # 1. SELL
+    if (
+        (score is not None and float(score) < 30.0)
+        or (price is not None and bool(above_200ma) is False)
+        or (gain_pct <= -8.0)
+    ):
+        return "SELL"
+
+    # 2. REDUCE
+    if (
+        (score is not None and float(score) < 45.0)
+        or (bool(above_50ma) is False and gain_pct > 0.0)
+    ):
+        return "REDUCE"
+
+    # 3. ACCUMULATE
+    cap_notional = max(float(base_notional or 500.0) * 2.0, float(base_notional or 500.0))
+    if (
+        score is not None
+        and float(score) >= 75.0
+        and gain_pct >= 5.0
+        and total_notional < cap_notional
+    ):
+        return "ACCUMULATE"
+
+    # 4. HOLD
+    return "HOLD"
+
 
 @bp.route("/screens/3mgapes")
 def screen_3mgapes():
@@ -650,7 +769,7 @@ def screen_3mgapes():
         candidates.append(row)
 
     if not candidates:
-            return jsonify({"rows": []})
+        return jsonify({"rows": []})
 
     # Build percentile maps across filtered candidates
     p_roc3m = _percentile_map({r["symbol"]: r["ret_3m"] for r in candidates}, True)
@@ -714,6 +833,25 @@ def screen_3mgapes():
         mg3_score = (weighted_sum / used_weight) if used_weight > 0 else 0.0
         r["mg3_score"] = round(mg3_score, 2)
         results.append(r)
+
+    conn = sqlite3.connect(DB_PATH, timeout=30)
+    cur = conn.cursor()
+    holdings_map = _load_open_holdings_map(cur)
+    # Optional: read 'notional' setting if you store one, else default to 500.0
+    base_notional = 500.0
+    conn.close()
+
+    by_sym = {((r.get("symbol") or "").strip().upper()): r for r in results}
+
+    # Ensure open holdings are evaluated even if outside screener filters
+    for sym, pos in holdings_map.items():
+        if sym not in by_sym:
+            # Build a minimal row from latest price/snapshot if available, or skip if no price exists
+            pass
+
+    for r in results:
+        r["action"] = _compute_mg3_action(r, holdings_map, base_notional=base_notional)
+
 
     results.sort(key=lambda x: x["mg3_score"], reverse=True)
     return jsonify({"rows": results})
