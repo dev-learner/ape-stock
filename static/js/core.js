@@ -412,10 +412,6 @@ window.refreshVisible = async function () {
         Tool5.refreshPrices();
     }
 
-    // ---------- Tool 7 ----------
-    if (window.AppState.currentTool === "7" && window.Tool7?.refreshPrices) {
-        Tool7.refreshPrices();
-    }
 };
 
 // Re-apply a saved sort only if the visual order has actually changed.
