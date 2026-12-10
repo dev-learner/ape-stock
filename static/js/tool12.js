@@ -136,15 +136,15 @@ window.Tool12 = {
             const tPrice = (settings.ape_price ?? "0").toString();
 
             const mg3Price   = (settings.mg3_price   ?? "0").toString();
-            const mg3_3m     = (settings.mg3_3m      ?? "0").toString();
-            const mg3_6m     = (settings.mg3_6m      ?? "0").toString();
-            const mg3WRoc3m  = (settings.mg3_w_roc3m ?? "20").toString();
-            const mg3WSkip   = (settings.mg3_w_skip  ?? "10").toString();
-            const mg3WMa     = (settings.mg3_w_ma    ?? "25").toString();
-            const mg3WAdx    = (settings.mg3_w_adx   ?? "10").toString();
-            const mg3WAccel  = (settings.mg3_w_accel ?? "15").toString();
-            const mg3W52w    = (settings.mg3_w_52w   ?? "10").toString();
-            const mg3WVol    = (settings.mg3_w_vol   ?? "10").toString();
+            const mg3_3m     = (settings.mg3_3m      ?? "10").toString();
+            const mg3_6m     = (settings.mg3_6m      ?? "50").toString();
+            const mg3WRoc3m  = (settings.mg3_w_roc3m ?? "35").toString();
+            const mg3WSkip   = (settings.mg3_w_skip  ?? "22").toString();
+            const mg3WMa     = (settings.mg3_w_ma    ?? "11").toString();
+            const mg3WAdx    = (settings.mg3_w_adx   ?? "3").toString();
+            const mg3WAccel  = (settings.mg3_w_accel ?? "29").toString();
+            const mg3W52w    = (settings.mg3_w_52w   ?? "0").toString();
+            const mg3WVol    = (settings.mg3_w_vol   ?? "0").toString();
 
             const selectedParams = isMg3 ? [
                 ["Exch", this.exchFilter],

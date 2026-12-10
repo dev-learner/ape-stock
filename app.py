@@ -22,6 +22,11 @@ from portfolio import bp as portfolio_bp
 from grokit_runner import bp as grokit_bp
 from routes_screens import bp as screens_bp
 
+from dotenv import load_dotenv
+load_dotenv()
+from routes_watchlists import watchlists_bp
+
+
 app = Flask(__name__)
 app.register_blueprint(core_bp)
 app.register_blueprint(settings_bp)
@@ -36,6 +41,7 @@ app.register_blueprint(holdings_bp)
 app.register_blueprint(portfolio_bp)
 app.register_blueprint(grokit_bp)
 app.register_blueprint(screens_bp)
+app.register_blueprint(watchlists_bp)
 
 DUMP_SAVE_DIR = Path(__file__).resolve().parent / "dump-save"
 

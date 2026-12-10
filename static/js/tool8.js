@@ -21,7 +21,18 @@ window.Tool8 = {
             (sdata.rows || []).forEach(r => apeStocksSymbols.add(r.symbol));
         } catch (e) {}
         window.AppState.apeStocksSymbols = apeStocksSymbols;
-        // --- end indicator ---
+
+        // --- indicator: fetch Tool 7 Watchlist symbols ---
+        let watchlistSymbols = new Set();
+        try {
+            const wres = await fetch("/watchlists/symbols");
+            if (wres.ok) {
+                const wdata = await wres.json();
+                (wdata.symbols || []).forEach(s => watchlistSymbols.add(s));
+            }
+        } catch (e) {}
+        window.AppState.watchlistSymbols = watchlistSymbols;
+        // --- end indicators ---
 
         this.render(data.result || {});
     },
@@ -253,6 +264,8 @@ window.Tool8 = {
 
             // --- indicator: yellow circle if also in Tool 12 ApeStocks ---
             const indicator = window.AppState.apeStocksSymbols?.has(r.symbol) ? " 🟡" : "";
+            // --- indicator: blue circle if also in Tool 7 Watchlists ---
+            const wlDot = window.AppState.watchlistSymbols?.has(r.symbol) ? " 🔵" : "";
             // --- end indicator ---
 
             let points = 0;
@@ -301,7 +314,7 @@ window.Tool8 = {
             const highlight = hitPct >= hitThreshold ? 'style="background:rgba(74,222,128,0.12)"' : "";
 
             html += `<tr class="main-row" data-symbol="${r.symbol}" ${highlight}>
-                <td>${r.symbol}${indicator}</td>
+                <td>${r.symbol}${indicator}${wlDot}</td>
                 <td title="${fullName}">${shortName}</td>
                 <td>${formatNumber(r.price, "price")}</td>
                 <td class="${cls}">${formatNumber(r.change, "price")}</td>

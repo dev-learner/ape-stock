@@ -32,12 +32,32 @@ def init_db():
 
     cur.execute("""
         CREATE TABLE IF NOT EXISTS watchlist (
+            watchlist_id TEXT NOT NULL DEFAULT 'apes',
+            watchlist_name TEXT NOT NULL DEFAULT 'apes',
+            symbol TEXT NOT NULL,
+            etoro_item_id INTEGER,
+            name TEXT,
+            item_rank INTEGER DEFAULT 0,
+            added_at TEXT,
+            last_price REAL,
+            day_change_pct REAL,
+            sparkline_json TEXT,
+            updated_at TEXT,
+            PRIMARY KEY (watchlist_id, symbol)
+        )
+    """)
+    try:
+        cur.execute("ALTER TABLE watchlist ADD COLUMN sparkline_json TEXT")
+    except sqlite3.OperationalError:
+        pass
+
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS etoro_instrument_map (
             symbol TEXT PRIMARY KEY,
-            added TEXT,
-            added_price REAL,
-            news_count INTEGER DEFAULT 0,
-            news_snippets TEXT,
-            news_checked_at TEXT
+            etoro_item_id INTEGER NOT NULL,
+            etoro_symbol TEXT,
+            display_name TEXT,
+            updated_at TEXT
         )
     """)
 

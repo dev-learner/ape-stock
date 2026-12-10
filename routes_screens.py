@@ -15,6 +15,15 @@ import json
 
 bp = Blueprint("screens", __name__)
 
+_DATE_FMTS = (
+    "%Y-%m-%d",
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%dT%H:%M:%S",
+    "%Y-%m-%dT%H:%M:%S.%f",
+    "%Y-%m-%dT%H:%M:%S%z",
+    "%d/%m/%Y",
+)
+
 @bp.route("/screens/composite")
 def composite_screen():
     """Return symbols ordered by latest composite_score (best first).
@@ -548,7 +557,7 @@ def _safe_float(val, default=None):
 
 
 def _load_open_holdings_map(cur):
-    """Return {symbol: {"avg_entry_price": float, "total_notional": float}} for open lots."""
+    """Return {symbol: {"avg_entry_price": float, "total_notional": float, "lot_count": int, "days_since_last_action": int | None}} for open lots."""
     cols = {row[1] for row in cur.execute("PRAGMA table_info(holdings)").fetchall()}
     if not cols or "symbol" not in cols:
         return {}
@@ -562,16 +571,23 @@ def _load_open_holdings_map(cur):
         entry_expr = "0"
 
     notional_expr = "notional" if "notional" in cols else "0"
+    date_cols = [c for c in ("updated_at", "entry_date", "buy_date", "created_at", "date") if c in cols]
+    date_select = f", {', '.join(date_cols)}" if date_cols else ""
     where_sql = "WHERE lower(COALESCE(status, 'open')) = 'open'" if "status" in cols else ""
 
     rows = cur.execute(f"""
-        SELECT symbol, {shares_expr}, {entry_expr}, {notional_expr}
+        SELECT symbol, {shares_expr}, {entry_expr}, {notional_expr}{date_select}
         FROM holdings
         {where_sql}
     """).fetchall()
 
+    now_naive = datetime.now()
     grouped = {}
-    for sym, shares, avg_entry, notional in rows:
+    for row in rows:
+        sym = row[0]
+        shares, avg_entry, notional = row[1], row[2], row[3]
+        extra_dates = row[4:] if date_cols else ()
+
         if not sym:
             continue
         key = str(sym).strip().upper()
@@ -581,14 +597,27 @@ def _load_open_holdings_map(cur):
 
         rec = grouped.setdefault(
             key,
-            {"weighted_entry": 0.0, "shares_sum": 0.0, "entries": [], "total_notional": 0.0},
+            {
+                "weighted_entry": 0.0,
+                "shares_sum": 0.0,
+                "entries": [],
+                "total_notional": 0.0,
+                "lot_count": 0,
+                "latest_dt": None,
+            },
         )
+        rec["lot_count"] += 1
         if entry > 0:
             rec["entries"].append(entry)
             if s > 0:
                 rec["weighted_entry"] += entry * s
                 rec["shares_sum"] += s
         rec["total_notional"] += max(0.0, notl)
+
+        for raw_d in extra_dates:
+            parsed = _parse_dt(raw_d)
+            if parsed is not None and (rec["latest_dt"] is None or parsed > rec["latest_dt"]):
+                rec["latest_dt"] = parsed
 
     out = {}
     for key, rec in grouped.items():
@@ -598,14 +627,49 @@ def _load_open_holdings_map(cur):
             avg_price = sum(rec["entries"]) / len(rec["entries"])
         else:
             avg_price = 0.0
+
+        days_since = None
+        if rec["latest_dt"] is not None:
+            days_since = max(0, (now_naive - rec["latest_dt"]).days)
+
         out[key] = {
             "avg_entry_price": avg_price,
             "total_notional": rec["total_notional"],
+            "lot_count": rec["lot_count"],
+            "days_since_last_action": days_since,
         }
     return out
 
+def _parse_dt(val):
+    if val is None:
+        return None
+    s = str(val).strip()
+    if not s:
+        return None
+    # Handle trailing Z for ISO timestamps
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    for fmt in _DATE_FMTS:
+        try:
+            dt = datetime.strptime(s, fmt)
+            return dt.replace(tzinfo=None) if dt.tzinfo else dt
+        except ValueError:
+            continue
+    try:
+        dt = datetime.fromisoformat(s)
+        return dt.replace(tzinfo=None) if dt.tzinfo else dt
+    except ValueError:
+        return None
 
-def _compute_mg3_action(row, holdings_map, base_notional=500.0):
+
+def _compute_mg3_action(
+    row,
+    holdings_map,
+    base_notional=500.0,
+    stop_loss_pct=-12.0,
+    acc_cooldown_days=14,
+    max_lots=2,
+):
     sym = (row.get("symbol") or "").strip().upper()
     price = row.get("price")
     score = row.get("mg3_score")
@@ -626,30 +690,33 @@ def _compute_mg3_action(row, holdings_map, base_notional=500.0):
 
     avg_entry = float(pos.get("avg_entry_price") or 0.0)
     total_notional = float(pos.get("total_notional") or 0.0)
+    lot_count = int(pos.get("lot_count") or 1)
+    days_since = pos.get("days_since_last_action")
     gain_pct = ((float(price) - avg_entry) / avg_entry * 100.0) if (price is not None and avg_entry > 0) else 0.0
 
-    # 1. SELL
+    # 1. SELL (calibrated -12.0% stop-loss, score breakdown, or 200MA loss)
     if (
         (score is not None and float(score) < 30.0)
         or (price is not None and bool(above_200ma) is False)
-        or (gain_pct <= -8.0)
+        or (gain_pct <= float(stop_loss_pct))
     ):
         return "SELL"
 
-    # 2. REDUCE
-    if (
-        (score is not None and float(score) < 45.0)
-        or (bool(above_50ma) is False and gain_pct > 0.0)
-    ):
-        return "REDUCE"
+    # 2. REDUCE disabled (backtests showed trimming on score/50MA dips cut winners short)
 
-    # 3. ACCUMULATE
-    cap_notional = max(float(base_notional or 500.0) * 2.0, float(base_notional or 500.0))
+    # 3. ACCUMULATE (requires strong score, +5% gain, above 50MA, notional/lot cap, and cooldown)
+    base_n = max(float(base_notional or 500.0), 1.0)
+    cap_notional = base_n * 2.0
+    cooldown_ok = (days_since is None) or (days_since >= int(acc_cooldown_days))
+    size_ok = (total_notional < cap_notional) and (lot_count < int(max_lots))
+
     if (
         score is not None
         and float(score) >= 75.0
         and gain_pct >= 5.0
-        and total_notional < cap_notional
+        and bool(above_50ma) is True
+        and cooldown_ok
+        and size_ok
     ):
         return "ACCUMULATE"
 
@@ -665,21 +732,21 @@ def screen_3mgapes():
         exch_param = "ALL"
 
     max_price = _to_float(get_setting("mg3_price", "0"), 0.0)
-    min_3m = _to_float(get_setting("mg3_3m", "0"), 0.0)
-    min_6m = _to_float(get_setting("mg3_6m", "0"), 0.0)
+    min_3m = _to_float(get_setting("mg3_3m", "10"), 10.0)
+    min_6m = _to_float(get_setting("mg3_6m", "50"), 50.0)
 
     weights = {
-        "roc3m": max(0.0, _to_float(get_setting("mg3_w_roc3m", "20"), 20.0)),
-        "skip":  max(0.0, _to_float(get_setting("mg3_w_skip", "10"), 10.0)),
-        "ma":    max(0.0, _to_float(get_setting("mg3_w_ma", "25"), 25.0)),
-        "adx":   max(0.0, _to_float(get_setting("mg3_w_adx", "10"), 10.0)),
-        "accel": max(0.0, _to_float(get_setting("mg3_w_accel", "15"), 15.0)),
-        "w52":   max(0.0, _to_float(get_setting("mg3_w_52w", "10"), 10.0)),
-        "vol":   max(0.0, _to_float(get_setting("mg3_w_vol", "10"), 10.0)),
+        "roc3m": max(0.0, _to_float(get_setting("mg3_w_roc3m", "35"), 35.0)),
+        "skip":  max(0.0, _to_float(get_setting("mg3_w_skip", "22"), 22.0)),
+        "ma":    max(0.0, _to_float(get_setting("mg3_w_ma", "11"), 11.0)),
+        "adx":   max(0.0, _to_float(get_setting("mg3_w_adx", "3"), 3.0)),
+        "accel": max(0.0, _to_float(get_setting("mg3_w_accel", "29"), 29.0)),
+        "w52":   max(0.0, _to_float(get_setting("mg3_w_52w", "0"), 0.0)),
+        "vol":   max(0.0, _to_float(get_setting("mg3_w_vol", "0"), 0.0)),
     }
     total_w = sum(weights.values())
     if total_w <= 0:
-        weights = {"roc3m": 20.0, "skip": 10.0, "ma": 25.0, "adx": 10.0, "accel": 15.0, "w52": 10.0, "vol": 10.0}
+        weights = {"roc3m": 35.0, "skip": 22.0, "ma": 11.0, "adx": 3.0, "accel": 29.0, "w52": 0.0, "vol": 0.0}
         total_w = 100.0
 
     conn = sqlite3.connect(DB_PATH, timeout=30)
@@ -849,9 +916,19 @@ def screen_3mgapes():
             # Build a minimal row from latest price/snapshot if available, or skip if no price exists
             pass
 
-    for r in results:
-        r["action"] = _compute_mg3_action(r, holdings_map, base_notional=base_notional)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    holdings_map = _load_open_holdings_map(cur)
+    base_notional = max(_to_float(get_setting("notional", "500.0"), 500.0), 1.0)
+    conn.close()
 
+    for r in results:
+        if "above_50ma" in r and r["above_50ma"] is not None:
+            r["above_50ma"] = bool(r["above_50ma"])
+        if "above_200ma" in r and r["above_200ma"] is not None:
+            r["above_200ma"] = bool(r["above_200ma"])
+        r["action"] = _compute_mg3_action(r, holdings_map, base_notional=base_notional)
 
     results.sort(key=lambda x: x["mg3_score"], reverse=True)
     return jsonify({"rows": results})
