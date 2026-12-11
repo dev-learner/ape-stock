@@ -11,6 +11,179 @@ from db import get_db, db_lock
 
 watchlists_bp = Blueprint("watchlists", __name__)
 
+# ==============================================================================
+# BHSAR SIGNAL RULES (02b + 50MA Proximity Guardrails — Subject to Change)
+# ==============================================================================
+# Core entry & add thresholds
+BHSAR_BUY_SCORE_MIN = 70.0           # Min score to trigger BUY when flat
+BHSAR_ACC_SCORE_MIN = 75.0           # Min score to trigger ACCUMULATE when in position
+BHSAR_ACC_MIN_GAIN_PCT = 5.0         # Min open P&L % required to ACCUMULATE
+BHSAR_STOP_LOSS_PCT = -12.0          # Hard stop-loss exit on open position (%)
+BHSAR_MAX_ADDS = 1                   # Max pyramid/add-on buys per position
+BHSAR_ADD_COOLDOWN_DAYS = 14         # Min days between buys before another add
+
+# 50MA proximity & extension rules (avoids chasing over-extended spikes like #1)
+BHSAR_50MA_SWEET_SPOT_MAX_PCT = 6.0  # Up to +6% above 50MA: full proximity credit
+BHSAR_50MA_MAX_ABOVE_PCT = 10.0     # Hard ceiling: block BUY/ACCUMULATE above +10%
+BHSAR_50MA_EXT_PENALTY_MAX = 15.0   # Max score points shaved between sweet spot & ceiling
+
+# Below-50MA dip rules (allows controlled pullbacks down to -2% with strict trend checks)
+BHSAR_50MA_MIN_BELOW_PCT = -2.0     # Hard floor: block BUY/ACCUMULATE below -2% of 50MA
+BHSAR_DIP_MIN_200MA_PCT = 5.0        # Must sit at least +5% above 200MA when below 50MA
+BHSAR_DIP_MIN_DAY_PCT = -2.5         # Block dip entry/add if red day drops worse than -2.5%
+
+# Optional red-candle exit (disabled in 02b baseline)
+BHSAR_ENABLE_RED_CANDLE_EXIT = False
+BHSAR_RED_CANDLE_DROP_PCT = -3.0
+
+
+def _compute_bhsar_score(tech: dict, day_change_pct: float | None = None) -> float:
+    """
+    Compute a 0-100 BHSAR score from momentum, MA position, and 50MA proximity.
+    Adjust weights or extension penalties here as strategy rules evolve.
+    """
+    ret_3m = float(tech["ret_3m"]) if tech.get("ret_3m") is not None else 0.0
+    ret_6m = float(tech["ret_6m"]) if tech.get("ret_6m") is not None else 0.0
+    d50 = float(tech["pct_from_50ma"]) if tech.get("pct_from_50ma") is not None else 0.0
+    d200 = float(tech["pct_from_200ma"]) if tech.get("pct_from_200ma") is not None else 0.0
+
+    # Base trend & momentum components (0..100)
+    s_3m = max(0.0, min(35.0, (ret_3m / 60.0) * 35.0))
+    s_6m = max(0.0, min(25.0, (ret_6m / 100.0) * 25.0))
+    s_50 = max(0.0, min(20.0, ((d50 + 10.0) / 35.0) * 20.0))
+    s_200 = max(0.0, min(20.0, ((d200 + 10.0) / 50.0) * 20.0))
+
+    score = s_3m + s_6m + s_50 + s_200
+
+    # Graduated penalty when price stretches above the sweet spot (+6% -> +10%)
+    if d50 > BHSAR_50MA_SWEET_SPOT_MAX_PCT:
+        span = max(0.1, BHSAR_50MA_MAX_ABOVE_PCT - BHSAR_50MA_SWEET_SPOT_MAX_PCT)
+        ratio = max(0.0, min(1.0, (d50 - BHSAR_50MA_SWEET_SPOT_MAX_PCT) / span))
+        score -= ratio * BHSAR_50MA_EXT_PENALTY_MAX
+
+    # Sharp down-day penalty
+    if day_change_pct is not None and day_change_pct < -5.0:
+        score -= 5.0
+
+    return round(max(0.0, min(100.0, score)), 1)
+
+
+def _check_50ma_proximity_and_trend(
+    tech: dict,
+    day_change_pct: float | None = None,
+) -> tuple[bool, str]:
+    """
+    Validate 50MA distance & trend guardrails for BUY and ACCUMULATE.
+    Returns (allowed, reason_if_blocked).
+    """
+    d50 = tech.get("pct_from_50ma")
+    d200 = tech.get("pct_from_200ma")
+    ret_3m = tech.get("ret_3m")
+    ret_6m = tech.get("ret_6m")
+
+    if d50 is None:
+        return False, "Missing 50MA distance"
+
+    d50_val = float(d50)
+
+    # Hard ceiling: too far above 50MA (avoids chasing over-extended spikes)
+    if d50_val > BHSAR_50MA_MAX_ABOVE_PCT:
+        return False, f"Extended +{d50_val:.1f}% vs 50MA (max +{BHSAR_50MA_MAX_ABOVE_PCT:.0f}%)"
+
+    # Hard floor: too far below 50MA
+    if d50_val < BHSAR_50MA_MIN_BELOW_PCT:
+        return False, f"Below 50MA ({d50_val:.1f}% < {BHSAR_50MA_MIN_BELOW_PCT:.1f}%)"
+
+    # Stringent checks when price has dipped below 50MA (between -2% and 0%)
+    if d50_val < 0.0:
+        d200_val = float(d200) if d200 is not None else -999.0
+        r3_val = float(ret_3m) if ret_3m is not None else -999.0
+        r6_val = float(ret_6m) if ret_6m is not None else -999.0
+
+        if d200_val < BHSAR_DIP_MIN_200MA_PCT:
+            return False, f"Dip {d50_val:.1f}% vs 50MA lacks 200MA cushion ({d200_val:.1f}%)"
+        if d200 is not None and d200_val > d50_val:
+            # 50MA is below 200MA while price is below 50MA -> weak structure
+            return False, "Dip below 50MA while 50MA < 200MA"
+        if r3_val <= 0.0 or r6_val <= 0.0:
+            return False, "Dip below 50MA lacks positive 3m/6m trend"
+        if day_change_pct is not None and float(day_change_pct) <= BHSAR_DIP_MIN_DAY_PCT:
+            return False, f"Dip blocked by sharp drop ({float(day_change_pct):.1f}%)"
+
+    return True, ""
+
+
+def evaluate_bhsar_signal(
+    tech: dict,
+    in_pos: bool,
+    pnl_pct: float | None,
+    day_change_pct: float | None = None,
+    buy_count: int = 0,
+    days_since_last_buy: int | None = None,
+) -> tuple[float, str, str]:
+    """
+    Evaluate BHSAR signal for a watchlist symbol.
+    Returns (score, signal, reason) where signal is:
+    'BUY', 'ACCUMULATE', 'HOLD', 'SELL', or '—'.
+    """
+    score = _compute_bhsar_score(tech, day_change_pct)
+    prox_ok, prox_reason = _check_50ma_proximity_and_trend(tech, day_change_pct)
+    d50 = float(tech["pct_from_50ma"]) if tech.get("pct_from_50ma") is not None else None
+    d50_tag = f"50MA {d50:+.1f}%" if d50 is not None else "50MA n/a"
+
+    # --- OPEN POSITION MANAGEMENT ---
+    if in_pos:
+        if pnl_pct is not None and pnl_pct <= BHSAR_STOP_LOSS_PCT:
+            return score, "SELL", f"Stop hit ({pnl_pct:.1f}% <= {BHSAR_STOP_LOSS_PCT:.1f}%)"
+
+        if (
+            BHSAR_ENABLE_RED_CANDLE_EXIT
+            and day_change_pct is not None
+            and day_change_pct <= BHSAR_RED_CANDLE_DROP_PCT
+        ):
+            return score, "SELL", f"Red-candle exit ({day_change_pct:.2f}%)"
+
+        adds_used = max(0, int(buy_count) - 1)
+        cooldown_ok = (days_since_last_buy is None) or (days_since_last_buy >= BHSAR_ADD_COOLDOWN_DAYS)
+        gain_ok = (pnl_pct is not None and pnl_pct >= BHSAR_ACC_MIN_GAIN_PCT)
+
+        if (
+            prox_ok
+            and score >= BHSAR_ACC_SCORE_MIN
+            and gain_ok
+            and adds_used < BHSAR_MAX_ADDS
+            and cooldown_ok
+        ):
+            cd_txt = f"{days_since_last_buy}d" if days_since_last_buy is not None else "n/a"
+            return (
+                score,
+                "ACCUMULATE",
+                f"Score {score:.0f}>={BHSAR_ACC_SCORE_MIN:.0f}, P&L {pnl_pct:+.1f}%, {d50_tag}, cd {cd_txt}",
+            )
+
+        reason_parts = ["Open pos"]
+        if pnl_pct is not None:
+            reason_parts.append(f"P&L {pnl_pct:+.1f}%")
+        if not prox_ok and prox_reason:
+            reason_parts.append(prox_reason)
+        elif d50 is not None:
+            reason_parts.append(d50_tag)
+        if adds_used >= BHSAR_MAX_ADDS:
+            reason_parts.append("max adds reached")
+        elif not cooldown_ok and days_since_last_buy is not None:
+            reason_parts.append(f"cd {days_since_last_buy}/{BHSAR_ADD_COOLDOWN_DAYS}d")
+        return score, "HOLD", ", ".join(reason_parts)
+
+    # --- FLAT / NO OPEN POSITION ---
+    if not prox_ok:
+        return score, "—", prox_reason or f"Blocked ({d50_tag})"
+
+    if score >= BHSAR_BUY_SCORE_MIN:
+        return score, "BUY", f"Entry score {score:.0f} >= {BHSAR_BUY_SCORE_MIN:.0f}, {d50_tag}"
+
+    return score, "—", f"Score {score:.0f} < {BHSAR_BUY_SCORE_MIN:.0f} ({d50_tag})"
+
+
 def _get_etoro_config() -> tuple[str, str, str]:
     base = (os.getenv("BASE") or os.getenv("ETORO_BASE_URL") or "https://public-api.etoro.com").strip().strip('"').strip("'").rstrip("/")
     api_key = (os.getenv("ETORO_API_KEY") or "").strip().strip('"').strip("'")
@@ -396,6 +569,41 @@ def get_watchlist():
             value_gbp = None
             pnl_gbp = None
             pnl_pct = None
+
+        buy_stats = cur.execute(
+            """
+            SELECT COUNT(*) AS buy_cnt, MAX(ts) AS last_buy_ts
+            FROM portfolio_transactions
+            WHERE symbol = ? AND LOWER(type) = 'buy'
+            """,
+            (sym,),
+        ).fetchone()
+        buy_count = int(buy_stats["buy_cnt"] or 0) if buy_stats else 0
+        days_since_last_buy = None
+        if buy_stats and buy_stats["last_buy_ts"]:
+            try:
+                ts_clean = str(buy_stats["last_buy_ts"]).replace("Z", "+00:00")
+                dt_buy = datetime.fromisoformat(ts_clean)
+                if dt_buy.tzinfo is None:
+                    dt_buy = dt_buy.replace(tzinfo=timezone.utc)
+                days_since_last_buy = max(0, (datetime.now(timezone.utc) - dt_buy).days)
+            except Exception:
+                days_since_last_buy = None
+
+        bhsar_score, bhsar_signal, bhsar_reason = evaluate_bhsar_signal(
+            tech=t,
+            in_pos=in_pos,
+            pnl_pct=pnl_pct,
+            day_change_pct=d.get("day_change_pct"),
+            buy_count=buy_count,
+            days_since_last_buy=days_since_last_buy,
+        )
+
+        d["bhsar_score"] = bhsar_score
+        d["bhsar_signal"] = bhsar_signal
+        d["bhsar_reason"] = bhsar_reason
+
+
 
         d["in_portfolio"] = in_pos
         d["qty"] = qty

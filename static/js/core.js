@@ -302,6 +302,46 @@ function nextOpenDescription(nowIso) {
     return { label, target };
 }
 
+function getZonedParts(date = new Date(), timeZone = "Europe/London") {
+    const fmt = new Intl.DateTimeFormat("en-GB", {
+        timeZone,
+        weekday: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false
+    });
+    const parts = Object.fromEntries(
+        fmt.formatToParts(date)
+            .filter(p => p.type !== "literal")
+            .map(p => [p.type, p.value])
+    );
+    const dayMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+    const day = dayMap[parts.weekday] ?? date.getDay();
+    const minutes = (Number(parts.hour) % 24) * 60 + Number(parts.minute);
+    return { day, minutes };
+}
+
+function isMarketOpen(market = "UK", now = new Date()) {
+    const m = String(market || "UK").toUpperCase();
+    if (m === "US") {
+        const { day, minutes } = getZonedParts(now, "America/New_York");
+        return day >= 1 && day <= 5 && minutes >= (9 * 60 + 30) && minutes < (16 * 60);
+    }
+    const { day, minutes } = getZonedParts(now, "Europe/London");
+    return day >= 1 && day <= 5 && minutes >= (8 * 60) && minutes < (16 * 60 + 30);
+}
+
+function isAnyTrackedMarketOpen(now = new Date()) {
+    return isMarketOpen("UK", now) || isMarketOpen("US", now);
+}
+
+function getSymbolMarket(symbol = "") {
+    const s = String(symbol || "").toUpperCase();
+    if (s.endsWith(".L") || s.endsWith(".IL")) return "UK";
+    return "US";
+}
+
+
 function startFtseCountdown(target, labelEl) {
     if (ftseCountdownTimer) clearInterval(ftseCountdownTimer);
     function tick() {
@@ -410,6 +450,15 @@ window.refreshVisible = async function () {
     // ---------- Tool 5 ----------
     if (window.AppState.currentTool === "5" && window.Tool5?.refreshPrices) {
         Tool5.refreshPrices();
+    }
+
+    // ---------- Tool 7 ----------
+    if (window.AppState.currentTool === "7" && window.Tool7?.refreshPrices) {
+        if (isAnyTrackedMarketOpen()) {
+            Tool7.refreshPrices();
+        } else if (typeof Tool7.setStatus === "function") {
+            Tool7.setStatus("Auto-refresh paused (UK & US markets closed)");
+        }
     }
 
 };

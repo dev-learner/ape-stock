@@ -1,4 +1,5 @@
 # grokit_runner.py
+import os
 import subprocess
 import sys
 import json
@@ -23,15 +24,16 @@ def grokit_list():
 def grokit_meta():
     name = request.args.get("name", "").strip()
     if not name or not name.endswith(".py") or "/" in name or "\\" in name:
-        return jsonify({"name": name, "friendly": name, "desc": "", "detail": "", "allow_delete": 1})
+        return jsonify({"name": name, "friendly": name, "desc": "", "detail": "", "prompt": "", "allow_delete": 1})
 
     path = GROKIT_DIR / name
     if not path.exists():
-        return jsonify({"name": name, "friendly": name, "desc": "", "detail": "", "allow_delete": 1})
+        return jsonify({"name": name, "friendly": name, "desc": "", "detail": "", "prompt": "", "allow_delete": 1})
 
     friendly = name
     desc = ""
     detail = ""
+    prompt = ""
     allow_delete = 1
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -43,6 +45,8 @@ def grokit_meta():
                 desc = line[7:].strip()
             elif line.startswith("# DETAIL:"):
                 detail = line[9:].strip()
+            elif line.startswith("# PROMPT:"):
+                prompt = line[9:].strip()
             elif line.startswith("# ALLOW_DELETE:"):
                 val = line[15:].strip()
                 allow_delete = 1 if val == "1" else 0
@@ -54,6 +58,7 @@ def grokit_meta():
         "friendly": friendly,
         "desc": desc,
         "detail": detail,
+        "prompt": prompt,
         "allow_delete": allow_delete
     })
 
@@ -61,18 +66,28 @@ def grokit_meta():
 def grokit_run():
     data = request.get_json(silent=True) or {}
     name = data.get("script", "").strip()
+    arg = str(data.get("arg") or "").strip()
     if not name or not name.endswith(".py") or "/" in name or "\\" in name:
         return jsonify({"error": "Invalid template name"}), 400
     script_path = GROKIT_DIR / name
     if not script_path.exists():
         return jsonify({"error": "Template not found"}), 404
     try:
+        env = {
+            **os.environ,
+            "GROKIT_ARG": arg,
+            "PYTHONIOENCODING": "utf-8",
+        }
+        cmd = [sys.executable, str(script_path)]
+        if arg:
+            cmd.append(arg)
         result = subprocess.run(
-            [sys.executable, str(script_path)],
+            cmd,
             capture_output=True,
             text=True,
             timeout=120,
             cwd=str(GROKIT_DIR.parent),
+            env=env,
             encoding="utf-8",
             errors="replace"
         )

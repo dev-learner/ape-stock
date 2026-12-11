@@ -1,6 +1,12 @@
 // static/js/tool7.js
 window.Tool7 = {
     lastValues: {},
+    isRefreshing: false,
+
+    setStatus(msg) {
+        const el = document.getElementById("wl-status-msg");
+        if (el) el.textContent = msg;
+    },
 
     async show() {
         await this.loadMarketIndicators();
@@ -233,6 +239,21 @@ window.Tool7 = {
         this.lastValues[key] = num;
     },
 
+    fmtBhsarBadge(signal, reason = "") {
+        const sig = String(signal || "—").trim().toUpperCase();
+        const styles = {
+            BUY:        "background:rgba(34,197,94,0.18); color:#4ade80; border:1px solid rgba(34,197,94,0.45);",
+            ACC:        "background:rgba(56,189,248,0.18); color:#38bdf8; border:1px solid rgba(56,189,248,0.45);",
+            HOLD:       "background:rgba(148,163,184,0.15); color:#cbd5e1; border:1px solid rgba(148,163,184,0.35);",
+            SELL:       "background:rgba(248,113,113,0.18); color:#f87171; border:1px solid rgba(248,113,113,0.45);",
+        };
+        if (!styles[sig]) {
+            return `<span style="color:#64748b;" title="${(reason || "").replace(/"/g, "&quot;")}">—</span>`;
+        }
+        const safeTitle = (reason || sig).replace(/"/g, "&quot;");
+        return `<span title="${safeTitle}" style="display:inline-block; padding:2px 7px; border-radius:4px; font-size:0.78rem; font-weight:600; ${styles[sig]}">${sig}</span>`;
+    },
+
     async render(statusMsg = "") {
         const container = document.getElementById("results");
         if (!container) return;
@@ -268,6 +289,8 @@ window.Tool7 = {
                             <th data-key="cost_gbp">Cost</th>
                             <th data-key="value_gbp">Value</th>
                             <th data-key="pnl_gbp">P/L</th>
+                            <th data-key="bhsar_score">Score</th>
+                            <th data-key="bhsar_signal">BHSAR</th>
                             <th data-key="last_price">Price</th>
                             <th data-key="day_change_pct">Day %</th>
                             <th data-key="ret_3m">3m %</th>
@@ -289,6 +312,8 @@ window.Tool7 = {
                                 <td class="live-cost" data-symbol="${it.symbol}">${this.fmtMoney(it.cost_gbp, 2, false)}</td>
                                 <td class="live-value" data-symbol="${it.symbol}">${this.fmtMoney(it.value_gbp, 2, false)}</td>
                                 <td class="live-pnl" data-symbol="${it.symbol}">${this.fmtMoney(it.pnl_gbp, 2, true)}</td>
+                                <td class="live-score" data-symbol="${it.symbol}" title="${(it.bhsar_reason || "").replace(/"/g, "&quot;")}">${it.bhsar_score != null ? Number(it.bhsar_score).toFixed(0) : "—"}</td>
+                                <td class="live-signal" data-symbol="${it.symbol}">${this.fmtBhsarBadge(it.bhsar_signal, it.bhsar_reason)}</td>
                                 <td class="live-price ${pCls}" data-symbol="${it.symbol}">${it.last_price != null ? Number(it.last_price).toFixed(2) : "—"}</td>
                                 <td class="live-day" data-symbol="${it.symbol}">${this.fmtPct(it.day_change_pct, 2)}</td>
                                 <td>${this.fmtPct(it.ret_3m, 1)}</td>
@@ -299,7 +324,7 @@ window.Tool7 = {
                             </tr>`;
                         }).join("") : `
                             <tr>
-                                <td colspan="13" style="text-align:center; color:#94a3b8; padding:20px;">
+                                <td colspan="15" style="text-align:center; color:#94a3b8; padding:20px;">
                                     No watchlist rows yet. Click <strong>Sync 'apes' Watchlist</strong> to pull from eToro.
                                 </td>
                             </tr>
@@ -348,7 +373,15 @@ window.Tool7 = {
         document.getElementById("btn-reload-wl").onclick = () => this.render("Reloaded from DB.");
     },
 
-    async refreshPrices() {
+    async refreshPrices(options = {}) {
+        const { requireOpenMarket = false } = options;
+        if (this.isRefreshing) return;
+        if (requireOpenMarket && typeof window.isAnyTrackedMarketOpen === "function" && !window.isAnyTrackedMarketOpen()) {
+            this.setStatus("Auto-refresh paused (markets closed)");
+            return;
+        }
+
+        this.isRefreshing = true;
         try {
             const res = await fetch("/watchlists/refresh-next", { method: "POST" });
             if (!res.ok) return;
@@ -361,12 +394,10 @@ window.Tool7 = {
             const valCell = document.querySelector(`.live-value[data-symbol="${sym}"]`);
             const pnlCell = document.querySelector(`.live-pnl[data-symbol="${sym}"]`);
             const sparkCell = document.querySelector(`.live-spark[data-symbol="${sym}"]`);
-            const statusEl = document.getElementById("wl-status-msg");
 
             this.applyFlashIfChanged(priceCell, `${sym}:price`, out.last_price, n => n.toFixed(2));
             this.applyFlashIfChanged(dayCell, `${sym}:day`, out.day_change_pct, n => this.fmtPct(n, 2));
 
-            // Re-read full row from /watchlists so Cost, Value, and P/L reflect the latest price
             const wlRes = await fetch("/watchlists");
             if (wlRes.ok) {
                 const wlData = await wlRes.json();
@@ -380,10 +411,13 @@ window.Tool7 = {
             if (sparkCell && Array.isArray(out.sparkline) && out.sparkline.length >= 2) {
                 sparkCell.innerHTML = this.renderSparkline(out.sparkline);
             }
-            if (statusEl) {
-                const tStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-                statusEl.textContent = `Updated ${sym} (${tStr})`;
-            }
-        } catch (_) {}
+
+            const tStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+            const mktLabel = typeof window.getSymbolMarket === "function" ? ` [${window.getSymbolMarket(sym)}]` : "";
+            this.setStatus(`Updated ${sym}${mktLabel} (${tStr})`);
+        } catch (_) {
+        } finally {
+            this.isRefreshing = false;
+        }
     }
 };
