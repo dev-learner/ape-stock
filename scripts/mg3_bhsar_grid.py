@@ -1,9 +1,9 @@
 # scripts/mg3_bhsar_grid.py
-# NAME: 3MGApes BHSAR Action Rule Simulator & Grid
-# DESC: Simulates day-by-day BHSAR trading rules on locked 3MGApes weights (35/22/11/3/29/0/0) with stamp duty.
-# DETAIL: Locks Min 3m=10%, Min 6m=50% and weights (35,22,11,3,29,0,0).
-#         Tests combined rules (Buy>=70, Stop -12%, No REDUCE), 50MA stretch caps,
-#         ACCUMULATE cooldown/frequency limits, and replays actual portfolio_transactions. Read-only.
+# NAME: 3MGApes BHSAR Action Rule & Parameter Grid (with MA Proximity Buy Check)
+# DESC: Simulates day-by-day BHSAR rules and candidate 3MGApes parameters with an MA proximity buy check.
+# DETAIL: Applies configurable 50MA proximity bounds on new BUY entries, compares candidate weight/gate
+#         sets and BHSAR rules with 0.5% stamp duty, runs 4-subperiod checks, and replays portfolio_transactions.
+#         Read-only. Results printed to console.
 # ALLOW_DELETE: 1
 # RUN: Tool2
 # CATEGORY: analysis
@@ -15,11 +15,14 @@ from pathlib import Path
 
 DB_PATH = Path(__file__).parent.parent / "ape_stock.db"
 
-# Locked calibrated 3MGApes parameters
-MIN_3M_PCT = 10.0
-MIN_6M_PCT = 50.0
-# Weights: (roc3m, skip, ma, adx, accel, w52, vol)
-LOCKED_WEIGHTS = (35.0, 22.0, 11.0, 3.0, 29.0, 0.0, 0.0)
+# Default calibrated 3MGApes baseline: (roc3m, skip, ma, adx, accel, w52, vol)
+DEFAULT_MIN_3M_PCT = 10.0
+DEFAULT_MIN_6M_PCT = 50.0
+DEFAULT_WEIGHTS = (35.0, 22.0, 11.0, 3.0, 29.0, 0.0, 0.0)
+
+# New MA proximity buy check bounds on pct_from_50ma (set min to None for no floor, max to None for no cap)
+MA_BUY_MIN_PCT: float | None = 0.0
+MA_BUY_MAX_PCT: float | None = 15.0
 
 # Portfolio simulation assumptions (matching Tool 12 / holdings defaults)
 BASE_NOTIONAL = 500.0
@@ -236,10 +239,15 @@ def compute_daily_scores(
     all_dates: list[str],
     sym_date_idx: dict[str, dict[str, int]],
     sym_hist: dict[str, dict[str, dict[int, float | bool]]],
+    weights: tuple[float, float, float, float, float, float, float] = DEFAULT_WEIGHTS,
+    min_3m_pct: float = DEFAULT_MIN_3M_PCT,
+    min_6m_pct: float = DEFAULT_MIN_6M_PCT,
 ) -> dict[str, dict[str, dict]]:
     daily_state: dict[str, dict[str, dict]] = {}
-    w_roc3m, w_skip, w_ma, w_adx, w_accel, _, _ = LOCKED_WEIGHTS
+    w_roc3m, w_skip, w_ma, w_adx, w_accel, _, _ = weights
     used_w = w_roc3m + w_skip + w_ma + w_adx + w_accel
+    if used_w <= 0:
+        used_w = 1.0
 
     for dt in all_dates[MIN_HISTORY_BARS:]:
         elig = []
@@ -250,7 +258,7 @@ def compute_daily_scores(
             h = sym_hist[sym]
             r3 = h["ret_3m"].get(idx)
             r6 = h["ret_6m"].get(idx)
-            if r3 is not None and r6 is not None and r3 >= MIN_3M_PCT and r6 >= MIN_6M_PCT:
+            if r3 is not None and r6 is not None and r3 >= min_3m_pct and r6 >= min_6m_pct:
                 elig.append((sym, idx, h))
 
         scores_today: dict[str, float] = {}
@@ -309,13 +317,26 @@ def compute_daily_scores(
     return daily_state
 
 
+def passes_ma_buy_proximity(st: dict, rule: dict) -> bool:
+    """Check whether a candidate satisfies the 50MA proximity buy rule."""
+    if not st["above_50ma"]:
+        return False
+    pct_50 = st["pct_from_50ma"]
+    min_pct = rule.get("ma_buy_min_pct", MA_BUY_MIN_PCT)
+    max_pct = rule.get("ma_buy_max_pct", rule.get("max_50ma_stretch", MA_BUY_MAX_PCT))
+    if min_pct is not None and pct_50 < min_pct:
+        return False
+    if max_pct is not None and pct_50 > max_pct:
+        return False
+    return True
+
+
 def simulate_rule_set(
     dates: list[str],
     daily_state: dict[str, dict[str, dict]],
     rule: dict,
 ) -> dict:
     buy_min_score = rule["buy_min_score"]
-    max_50ma_stretch = rule["max_50ma_stretch"]
     stop_pct = rule["stop_pct"]
     trailing_stop = rule["trailing_stop"]
     sell_score = rule["sell_score"]
@@ -421,15 +442,15 @@ def simulate_rule_set(
         for sym in to_close:
             del holdings[sym]
 
-        # 4. Weekly scan for new BUY entries
+        # 4. Weekly scan for new BUY entries (applying MA proximity buy check)
         if day_i % REBALANCE_STEP_BARS == 0 and len(holdings) < MAX_OPEN_POSITIONS:
             buy_cands = []
             for sym, st in snap.items():
                 if sym in holdings or not st["in_gate"]:
                     continue
-                if st["mg3_score"] < buy_min_score or not st["above_50ma"]:
+                if st["mg3_score"] < buy_min_score:
                     continue
-                if max_50ma_stretch is not None and st["pct_from_50ma"] > max_50ma_stretch:
+                if not passes_ma_buy_proximity(st, rule):
                     continue
                 buy_cands.append((st["mg3_score"], sym, st))
 
@@ -500,7 +521,6 @@ def _to_pence(val: float, ref_pence: float | None) -> float:
         return val
     if ref_pence is not None and ref_pence > 0:
         ratio = ref_pence / val
-        # Typical £-vs-pence discrepancy is ~100x (allow wide band for splits/FX)
         if 40.0 <= ratio <= 250.0:
             return val * 100.0
     return val
@@ -560,7 +580,6 @@ def replay_actual_transactions(
     for tx in share_txs:
         tx_by_date[tx["date"]].append(tx)
 
-    # Helper to find nearest available daily_closes price (in pence) on or around dt
     def ref_close_pence(sym: str, dt_str: str) -> float | None:
         st = daily_state.get(dt_str, {}).get(sym)
         if st and st.get("close", 0.0) > 0:
@@ -577,7 +596,6 @@ def replay_actual_transactions(
                     return float(s3["close"])
         return None
 
-    # Track real positions in PENCE internally for clean %/stop comparisons; convert to £ at output
     real_pos: dict[str, dict] = {}
     realized_trades: list[dict] = []
     sig_events: list[dict] = []
@@ -588,7 +606,6 @@ def replay_actual_transactions(
     start_dt = sim_dates[0] if sim_dates else ""
 
     for dt in all_event_dates:
-        # 1. Apply actual portfolio_transactions on dt
         for tx in tx_by_date.get(dt, []):
             sym = tx["symbol"]
             qty = tx["qty"]
@@ -642,7 +659,6 @@ def replay_actual_transactions(
                     p["shares"] = rem_shares
                     p["cost_basis_p"] = p["avg_entry_p"] * rem_shares
 
-        # 2. Evaluate BHSAR rules against real open positions on sim_dates
         if dt < start_dt or dt not in daily_state:
             continue
         snap = daily_state[dt]
@@ -745,7 +761,8 @@ def replay_actual_transactions(
 def build_rule_grid() -> list[dict]:
     base_combined = {
         "buy_min_score": 70.0,
-        "max_50ma_stretch": None,
+        "ma_buy_min_pct": MA_BUY_MIN_PCT,
+        "ma_buy_max_pct": MA_BUY_MAX_PCT,
         "stop_pct": -12.0,
         "trailing_stop": False,
         "sell_score": 30.0,
@@ -754,84 +771,53 @@ def build_rule_grid() -> list[dict]:
         "reduce_score": 45.0,
         "acc_score": 75.0,
         "acc_min_gain": 5.0,
-        "acc_cooldown_days": 0,
-        "max_adds": None,
+        "acc_cooldown_days": 14,
+        "max_adds": 1,
     }
 
     return [
         {
             **base_combined,
-            "name": "00. CURRENT BASELINE (Buy>=70, -8%, Red, Acc75)",
-            "stop_pct": -8.0,
-            "use_reduce": True,
+            "name": "01. Prox(0..15%) + Stop -12%, CD 14d, MaxAdds=1",
         },
         {
             **base_combined,
-            "name": "01. Comb: Buy>=70, Stop -12%, NoRed, Acc (NoCD)",
-            "acc_cooldown_days": 0,
-            "max_adds": None,
+            "name": "02. Prox(0..22%) + Stop -12%, CD 14d, MaxAdds=1",
+            "ma_buy_min_pct": 0.0,
+            "ma_buy_max_pct": 22.0,
         },
         {
             **base_combined,
-            "name": "02. Comb + Acc Cooldown 10d, MaxAdds=1",
-            "acc_cooldown_days": 10,
-            "max_adds": 1,
+            "name": "03. Prox(<=15%, any >50MA) + Stop -12%, CD 14d",
+            "ma_buy_min_pct": None,
+            "ma_buy_max_pct": 15.0,
         },
         {
             **base_combined,
-            "name": "02b. Comb + Acc Cooldown 14d, MaxAdds=1",
-            "acc_cooldown_days": 14,
-            "max_adds": 1,
+            "name": "04. No Prox Cap + Stop -12%, CD 14d, MaxAdds=1",
+            "ma_buy_min_pct": None,
+            "ma_buy_max_pct": None,
         },
         {
             **base_combined,
-            "name": "03. Comb + Acc Cooldown 20d, MaxAdds=1",
-            "acc_cooldown_days": 20,
-            "max_adds": 1,
+            "name": "05. Prox(0..15%) + Buy>=75, Stop -12%, CD 14d",
+            "buy_min_score": 75.0,
         },
         {
             **base_combined,
-            "name": "04. Comb + Acc Cooldown 10d + 50MA <= +22%",
-            "max_50ma_stretch": 22.0,
-            "acc_cooldown_days": 10,
-            "max_adds": 1,
+            "name": "06. Prox(0..15%) + Stop -10%, CD 14d, MaxAdds=1",
+            "stop_pct": -10.0,
         },
-        {
-            **base_combined,
-            "name": "05. Comb + Acc Cooldown 10d + 50MA <= +15%",
-            "max_50ma_stretch": 15.0,
-            "acc_cooldown_days": 10,
-            "max_adds": 1,
-        },
-        {
-            **base_combined,
-            "name": "06. Comb + Acc Cooldown 20d + 50MA <= +22%",
-            "max_50ma_stretch": 22.0,
-            "acc_cooldown_days": 20,
-            "max_adds": 1,
-        },
-        {
-            **base_combined,
-            "name": "07. Comb + Acc Cooldown 20d + 50MA <= +15%",
-            "max_50ma_stretch": 15.0,
-            "acc_cooldown_days": 20,
-            "max_adds": 1,
-        },
-        {
-            **base_combined,
-            "name": "08. Comb + Stricter Acc (>=80, +10%, CD 15d)",
-            "acc_score": 80.0,
-            "acc_min_gain": 10.0,
-            "acc_cooldown_days": 15,
-            "max_adds": 1,
-        },
-        {
-            **base_combined,
-            "name": "09. Comb + No Accumulate at All",
-            "acc_score": None,
-            "acc_cooldown_days": 0,
-            "max_adds": 0,
-        },
+    ]
+
+
+def build_param_candidates() -> list[tuple[str, float, float, tuple[float, float, float, float, float, float, float]]]:
+    return [
+        ("Base 35/22/11/3/29 (10/50)", 10.0, 50.0, (35.0, 22.0, 11.0, 3.0, 29.0, 0.0, 0.0)),
+        ("MA-Heavy 20/10/30/10/10/0/20 (10/50)", 10.0, 50.0, (20.0, 10.0, 30.0, 10.0, 10.0, 0.0, 20.0)),
+        ("OOS-3m 6/15/21/15/12/0/31 (10/50)", 10.0, 50.0, (6.0, 15.0, 21.0, 15.0, 12.0, 0.0, 31.0)),
+        ("OOS-1m 21/0/22/18/8/8/23 (10/40)", 10.0, 40.0, (21.0, 0.0, 22.0, 18.0, 8.0, 8.0, 23.0)),
+        ("Accel/MA 25/15/25/10/25/0/0 (10/50)", 10.0, 50.0, (25.0, 15.0, 25.0, 10.0, 25.0, 0.0, 0.0)),
     ]
 
 
@@ -867,7 +853,7 @@ def main():
     all_dates = sorted(all_dates_set)
     sim_dates = all_dates[MIN_HISTORY_BARS:]
     print(f"Symbols: {len(raw_by_sym)} | Simulation trading days: {len(sim_dates)} ({sim_dates[0]} -> {sim_dates[-1]})")
-    print("Precomputing daily 3MGApes scores (locked 35/22/11/3/29/0/0, gates 10/50)...")
+    print(f"MA proximity buy check default: pct_from_50ma in [{MA_BUY_MIN_PCT}, {MA_BUY_MAX_PCT}]")
 
     sym_date_idx: dict[str, dict[str, int]] = {}
     sym_hist: dict[str, dict[str, dict[int, float | bool]]] = {}
@@ -877,19 +863,19 @@ def main():
         sym_date_idx[sym] = {b[0]: idx for idx, b in enumerate(bars)}
         sym_hist[sym] = build_symbol_history(bars)
 
-    daily_state = compute_daily_scores(all_dates, sym_date_idx, sym_hist)
+    base_state = compute_daily_scores(all_dates, sym_date_idx, sym_hist)
 
     rules = build_rule_grid()
-    print("\n=== STAGE 1: Combined BHSAR + Accumulate Cooldown & 50MA Cap (Net of 0.5% Stamp Duty) ===")
-    print(f"{'Rule Variant':<48} {'Trades':>6} {'AccN':>5} {'Win%':>6} {'AvgRet%':>8} {'NetPnL£':>9} {'HoldD':>6} {'Stop%':>6}")
-    print("-" * 102)
+    print("\n=== STAGE 1: BHSAR Rule & MA Proximity Buy Check Comparison (Net of 0.5% Stamp Duty) ===")
+    print(f"{'Rule Variant':<46} {'Trades':>6} {'AccN':>5} {'Win%':>6} {'AvgRet%':>8} {'NetPnL£':>9} {'HoldD':>6} {'Stop%':>6}")
+    print("-" * 100)
 
     full_results = []
     for r in rules:
-        res = simulate_rule_set(sim_dates, daily_state, r)
+        res = simulate_rule_set(sim_dates, base_state, r)
         full_results.append((res["total_pnl"], r, res))
         print(
-            f"{r['name']:<48} {res['n']:6d} {res['acc_n']:5d} {res['win_rate']:6.1f} {res['avg_ret']:8.2f} "
+            f"{r['name']:<46} {res['n']:6d} {res['acc_n']:5d} {res['win_rate']:6.1f} {res['avg_ret']:8.2f} "
             f"{res['total_pnl']:9.1f} {res['avg_hold']:6.1f} {res['stop_pct_share']:6.1f}"
         )
 
@@ -903,21 +889,49 @@ def main():
     ]
 
     print("\n=== STAGE 2: 4-Subperiod Consistency Check (Net PnL £ per Period) ===")
-    print(f"{'Rule Variant':<48} {'P1 £':>8} {'P2 £':>8} {'P3 £':>8} {'P4 £':>8} {'MinP £':>8} {'Total £':>9}")
-    print("-" * 104)
+    print(f"{'Rule Variant':<46} {'P1 £':>8} {'P2 £':>8} {'P3 £':>8} {'P4 £':>8} {'MinP £':>8} {'Total £':>9}")
+    print("-" * 102)
 
     for _, r, full_res in sorted(full_results, key=lambda t: -t[0]):
-        p_pnls = [simulate_rule_set(p_dts, daily_state, r)["total_pnl"] for p_dts in periods]
+        p_pnls = [simulate_rule_set(p_dts, base_state, r)["total_pnl"] for p_dts in periods]
         print(
-            f"{r['name']:<48} {p_pnls[0]:8.1f} {p_pnls[1]:8.1f} {p_pnls[2]:8.1f} {p_pnls[3]:8.1f} "
+            f"{r['name']:<46} {p_pnls[0]:8.1f} {p_pnls[1]:8.1f} {p_pnls[2]:8.1f} {p_pnls[3]:8.1f} "
             f"{min(p_pnls):8.1f} {full_res['total_pnl']:9.1f}"
         )
 
-    print("\n=== STAGE 3: Actual portfolio_transactions Replay (Variant 02b Rules) ===")
+    print(f"\n=== STAGE 3: Parameter Recheck Under Proximity Buy Check ({MA_BUY_MIN_PCT}..{MA_BUY_MAX_PCT}% 50MA) ===")
+    print(f"{'Parameter Set':<36} {'Trades':>6} {'Win%':>6} {'AvgRet%':>8} {'NetPnL£':>9} {'MinP £':>8} {'Stop%':>6}")
+    print("-" * 88)
+
+    recheck_rule = {
+        "buy_min_score": 70.0,
+        "ma_buy_min_pct": MA_BUY_MIN_PCT,
+        "ma_buy_max_pct": MA_BUY_MAX_PCT,
+        "stop_pct": -12.0,
+        "trailing_stop": False,
+        "sell_score": 30.0,
+        "ma200_buf_pct": 0.0,
+        "use_reduce": False,
+        "reduce_score": 45.0,
+        "acc_score": 75.0,
+        "acc_min_gain": 5.0,
+        "acc_cooldown_days": 14,
+        "max_adds": 1,
+    }
+    for label, g3, g6, w_vec in build_param_candidates():
+        st_map = compute_daily_scores(all_dates, sym_date_idx, sym_hist, weights=w_vec, min_3m_pct=g3, min_6m_pct=g6)
+        res = simulate_rule_set(sim_dates, st_map, recheck_rule)
+        p_pnls = [simulate_rule_set(p_dts, st_map, recheck_rule)["total_pnl"] for p_dts in periods]
+        print(
+            f"{label:<36} {res['n']:6d} {res['win_rate']:6.1f} {res['avg_ret']:8.2f} "
+            f"{res['total_pnl']:9.1f} {min(p_pnls):8.1f} {res['stop_pct_share']:6.1f}"
+        )
+
+    print("\n=== STAGE 4: Actual portfolio_transactions Replay ===")
     rep = replay_actual_transactions(
         conn=conn,
         sim_dates=sim_dates,
-        daily_state=daily_state,
+        daily_state=base_state,
         stop_pct=-12.0,
         sell_score=30.0,
         acc_score=75.0,

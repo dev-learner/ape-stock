@@ -1,6 +1,7 @@
 // static/js/dashboard.js
-// Dashboard overview, notes, buy checklist, tool cards with To-Dos, schema and open items.
-// Schema card is wide, left-aligned, shows latest values, and auto-refreshes with a flash on change.
+// Dashboard overview, editable notes, pre-buy checklist, tool summary cards,
+// and live auto-refreshing database schema inspector.
+
 window.Dashboard = {
     async show() {
         const container = document.getElementById("results");
@@ -10,14 +11,12 @@ window.Dashboard = {
             await window.loadAppSettings();
         }
 
-        // Fetch supporting data in parallel
-        const [status, screener, holdings] = await Promise.all([
+        // Fetch system status and open holdings summary in parallel
+        const [status, holdings] = await Promise.all([
             fetch("/status").then(r => r.json()).catch(() => ({})),
-            fetch("/screener").then(r => r.json()).catch(() => ({ rows: [] })),
             fetch("/holdings/list").then(r => r.json()).catch(() => ({ holdings: [] }))
         ]);
 
-        const safeBets = (screener.rows || []).length;
         const openHoldings = (holdings.holdings || []).filter(h => h.status === "open");
         const openCount = openHoldings.length;
         let totalPnl = 0;
@@ -36,7 +35,7 @@ window.Dashboard = {
         const dailyClosesLast = status.daily_closes_last || "—";
         const constituents = status.constituents || "—";
 
-        // Load saved notes
+        // Load persisted scratchpad notes
         const savedNotes = getSetting("dashboard_notes", "");
 
         container.innerHTML = `
@@ -45,10 +44,10 @@ window.Dashboard = {
                 <!-- Overview -->
                 <div class="card">
                     <h3>Ape-Stock Overview</h3>
-                    <p>ape-stock is a personal decision-support tool for discretionary trading on the FTSE. It does not place trades or promise predictions.</p>
-                    <p>Its job is to shrink a noisy universe into a short, ranked list of higher-quality candidates and then give the user a clean place to record and monitor the positions they actually take.</p><br>
+                    <p>ape-stock is a personal decision-support tool for discretionary trading. It does not place trades or promise predictions.</p>
+                    <p>Its job is to shrink a noisy universe into a short, ranked list of higher-quality candidates and give you a clean place to research, track, and monitor positions.</p><br>
                     <p><strong>Core workflow</strong></p>
-                    <p>Risers / Fallers → Technical Analysis (persistence rank) → Fundamentals → Candidates (joined short-list) → Holdings Tracker → pre-buy checklist → Portfolio.</p><br>
+                    <p>Risers / Fallers (Tool 8) → Screeners (Tool 12) → Watchlists &amp; BHSAR (Tool 7) → Grok-It! research (Tool 11) → Holdings Tracker (Tool 3) → Portfolio (Tool 5).</p><br>
                 </div>
 
                 <!-- Notes -->
@@ -66,17 +65,17 @@ window.Dashboard = {
                 <div class="card">
                     <h3>Buy Check List</h3>
                     <div class="section" style="font-size:0.88rem; line-height:1.5;">
-                        <strong>1. Screener confirmation</strong><br>
-                        □ Top tier of at least one screener<br>
+                        <strong>1. Screener &amp; BHSAR confirmation</strong><br>
+                        □ Top tier of screener or BHSAR BUY / ACCUMULATE<br>
                         □ Still meets core technical conditions<br>
-                        □ Note rank / score & date<br><br>
+                        □ Note rank / score &amp; date<br><br>
 
-                        <strong>2. Fundamental sense-check</strong><br>
+                        <strong>2. Fundamental &amp; Grok-It! sense-check</strong><br>
                         □ PE / P/B not extreme<br>
                         □ Not a persistent loss-maker<br>
-                        □ Adequate size & liquidity<br><br>
+                        □ Adequate size &amp; liquidity<br><br>
 
-                        <strong>3. News & events (7–14 days)</strong><br>
+                        <strong>3. News &amp; events (7–14 days)</strong><br>
                         □ No fresh profit warning / negative RNS<br>
                         □ No imminent earnings or ex-div surprise<br>
                         □ Sector news not contradictory<br><br>
@@ -102,93 +101,44 @@ window.Dashboard = {
                 <div class="card">
                     <h3>Tool 8 — Risers / Fallers</h3>
                     <div class="section"><strong>Description</strong><br>
-                    Surfaces the day’s biggest risers and fallers across the FTSE universe, with a simple Hit score. Primary discovery view for short-term moves.</div>
+                    Surfaces the day’s biggest risers and fallers across the FTSE universe, with a simple Hit score and watchlist/screener indicators.</div>
                     <div class="section"><strong>Data</strong><br>
                     Risers: <span id="dash-risers">—</span><br>
                     Fallers: <span id="dash-fallers">—</span></div>
-                    <div class="section"><strong>To Do</strong>
-                    <ul>
-                        <li>Visual badge on names that are also current Screener safe-bets</li>
-                        <li>Optional news / RNS flag</li>
-                    </ul></div>
                 </div>
 
-                <!-- Tool 4 -->
+                <!-- Tool 7 -->
                 <div class="card">
-                    <h3>Tool 4 — Screener</h3>
+                    <h3>Tool 7 — Watchlists (eToro Sync)</h3>
                     <div class="section"><strong>Description</strong><br>
-                    Builds a relatively stable list of “safe-bet” names (above 50- & 200-day MAs, reasonable 3-month return, size floor). Default sort by 3 m %. Foundation for higher-quality dip-buys.</div>
-                    <div class="section"><strong>Data</strong><br>
-                    Safe bets: ${safeBets}<br>
-                    Metrics last updated: ${metricsUpdated}</div>
-                    <div class="section"><strong>To Do</strong>
-                    <ul>
-                        <li>Live Price + Day % (wired to auto-refresh)</li>
-                        <li>Acceleration cue (3 m vs 6 m)</li>
-                        <li>Persistence ranking display / filter</li>
-                        <li>News / RNS presence flag</li>
-                        <li>Optional “also down today” toggle</li>
-                    </ul></div>
+                    Mirrors eToro watchlist constituents, step-refreshes prices during UK &amp; US market hours, and computes 0–100 BHSAR scores and entry/add/exit signals.</div>
                 </div>
 
                 <!-- Tool 3 -->
                 <div class="card">
                     <h3>Tool 3 — Holdings Tracker</h3>
                     <div class="section"><strong>Description</strong><br>
-                    Tracks simulated (or real) positions taken from the Screener or Tool 8. Shows entry, live price, day marks, and three charts (90-day 5-min, today 5-min, 14-day daily). Supports discretionary monitoring and earlier exits.</div>
+                    Tracks simulated or paper positions with entry price, live marks, 14-day progression, and 5-min / daily sparkline charts.</div>
                     <div class="section"><strong>Data</strong><br>
                     Open holdings: ${openCount}<br>
-                    Open P&L (net): £${totalPnl.toFixed(2)}</div>
-                    <div class="section"><strong>To Do</strong>
-                    <ul>
-                        <li>Live update of current day’s +D mark</li>
-                        <li>Drag-and-drop reordering</li>
-                        <li>Expandable fundamentals row</li>
-                        <li>Alerts (price, news, rank drop, MA loss)</li>
-                    </ul></div>
-                </div>
-
-                <!-- Tool 7 -->
-                <div class="card">
-                    <h3>Tool 7 — Rules</h3>
-                    <div class="section"><strong>Description</strong><br>
-                    Central place for the parameters that drive the Screener, Hit score, and Tracker (thresholds, weights, targets). Currently shows hard-coded values; will become editable.</div>
-                    <div class="section"><strong>Data</strong><br>
-                    Parameters: hard-coded (see page)</div>
-                    <div class="section"><strong>To Do</strong>
-                    <ul>
-                        <li>Make all thresholds / weights editable and persisted</li>
-                        <li>Screener and Hit logic read from here</li>
-                    </ul></div>
+                    Open P&amp;L (net): £${totalPnl.toFixed(2)}</div>
                 </div>
 
                 <!-- Tool 2 -->
                 <div class="card">
                     <h3>Tool 2 — Ad-Hoc Scripts</h3>
                     <div class="section"><strong>Description</strong><br>
-                    Run Python analysis and data-prep scripts (metrics update, back-tests, dumps, grid searches). The workbench for testing ideas before they move into the live tools.</div>
-                    <div class="section"><strong>Data</strong><br>
-                    (left as-is for now)</div>
-                    <div class="section"><strong>To Do</strong>
-                    <ul>
-                        <li>Walk-forward version of persistence ranking</li>
-                        <li>News-flag back-test</li>
-                        <li>More sector / industry scripts</li>
-                    </ul></div>
+                    Run Python analysis and maintenance scripts (metrics updates, back-tests, grid searches) while pausing background polling.</div>
                 </div>
 
-                <!-- Tool 5 & 6 placeholders -->
+                <!-- Spare Tool Slots (Retired Tools 4 & 6) -->
                 <div class="card">
-                    <h3>Tool 5</h3>
-                    <div class="section"><strong>Description</strong><br>Placeholder.</div>
-                    <div class="section"><strong>Data</strong><br>—</div>
-                    <div class="section"><strong>To Do</strong><br>—</div>
+                    <h3>Tool 4 — Spare</h3>
+                    <div class="section">Free to use if you can think of anything! 🤔</div>
                 </div>
                 <div class="card">
-                    <h3>Tool 6</h3>
-                    <div class="section"><strong>Description</strong><br>Placeholder.</div>
-                    <div class="section"><strong>Data</strong><br>—</div>
-                    <div class="section"><strong>To Do</strong><br>—</div>
+                    <h3>Tool 6 — Spare</h3>
+                    <div class="section">Free to use if you can think of anything! 🤔</div>
                 </div>
 
                 <!-- General -->
@@ -216,12 +166,12 @@ window.Dashboard = {
                     <div class="section">
                     Python 3 + Flask<br>
                     SQLite (WAL)<br>
-                    yfinance<br>
+                    yfinance &amp; eToro API<br>
+                    xAI Grok-It!<br>
                     Vanilla JS + CSS<br>
-                    Canvas sparklines<br>
-                    UK timezone aware<br>
+                    UK &amp; US timezone aware<br>
                     <br>
-                    <a href="https://github.com/dev-learner/ape-stock" target="_blank" style="color:#7fdbff;">GitHub repo</a>
+                    <a href="https://github.com/dev-learner/ape-stock" target="_blank" rel="noopener" style="color:#7fdbff;">GitHub repo</a>
                     </div>
                 </div>
 
@@ -231,14 +181,13 @@ window.Dashboard = {
                     <div class="section">
                         <ul>
                             <li>News / RNS presence or negative-keyword flag on screener and risers/fallers</li>
-                            <li>Integrate or link reputable FTSE market analysis & commentary (primary candidates: Sharecast daily roundups + AJ Bell market commentary) for decision context beyond official RNS and Yahoo</li>
+                            <li>Integrate or link reputable FTSE market analysis &amp; commentary (Sharecast daily roundups + AJ Bell market commentary)</li>
                             <li>Simple alerts for open positions (price drop, rank drop, MA loss)</li>
-                            <li>Optional acceleration cue (3 m vs 6 m) on the technical screener</li>
                             <li>Walk-forward version of the persistence ranking for more realistic testing</li>
-                            <li>Refactor routes.py: break the large file down and parse the code into individual components / blueprints (status, screener, tool endpoints, settings, etc.) to reduce complexity and improve maintainability</li>
                         </ul>
                     </div>
                 </div>
+            </div>
         `;
 
         // Initial schema load
@@ -276,8 +225,7 @@ window.Dashboard = {
             });
         }
 
-
-        // Fill risers/fallers counts if present
+        // Populate risers/fallers counts if returned by /status
         if (status.risers != null) {
             const el = document.getElementById("dash-risers");
             if (el) el.textContent = status.risers;
@@ -288,8 +236,10 @@ window.Dashboard = {
         }
     },
 
-    // Refresh schema content (called on show and by auto-refresh)
-    // Shows Column | Type | Latest and flashes individual cells that changed.
+    /**
+     * Fetch `/schema` and render table row counts, column types, and latest values,
+     * flashing individual cells when a value changes between auto-refresh ticks.
+     */
     async refreshSchema() {
         const el = document.getElementById("schema-content");
         const meta = document.getElementById("schema-meta");
@@ -306,11 +256,10 @@ window.Dashboard = {
                 meta.textContent = `(${schema.db_size_mb} MB)`;
             }
 
-            // Store previous latest values so we can detect changes
             if (!this._prevLatest) this._prevLatest = {};
 
             let newHtml = "No tables found";
-            const changedCells = []; // collect cells to flash after render
+            const changedCells = [];
 
             if (schema.tables && Array.isArray(schema.tables) && schema.tables.length) {
                 newHtml = schema.tables.map(t => {
@@ -369,7 +318,6 @@ window.Dashboard = {
 
             el.innerHTML = newHtml;
 
-            // Flash only the cells that actually changed
             changedCells.forEach(key => {
                 const [table, col] = key.split("::");
                 const cellId = `latest-${table}-${col}`.replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -384,7 +332,9 @@ window.Dashboard = {
         }
     },
 
-    // Flash a single cell (used for changed latest values)
+    /**
+     * Briefly pulse a schema table cell when its latest value updates.
+     */
     flashCell(cell) {
         if (!cell) return;
         cell.style.transition = "none";
@@ -400,6 +350,9 @@ window.Dashboard = {
         }, 1700);
     },
 
+    /**
+     * Format an ISO timestamp string into UK local date/time.
+     */
     formatDate(iso) {
         if (!iso) return "—";
         try {
@@ -410,6 +363,9 @@ window.Dashboard = {
         }
     },
 
+    /**
+     * Safely escape arbitrary text for HTML injection.
+     */
     escapeHtml(text) {
         if (!text) return "";
         const div = document.createElement("div");
@@ -424,7 +380,6 @@ window.refreshVisible = async function () {
     if (typeof originalRefreshVisible === "function") {
         await originalRefreshVisible();
     }
-    // Refresh schema only when Dashboard is the current view
     if (window.AppState && window.AppState.currentTool === "dashboard" && window.Dashboard && typeof window.Dashboard.refreshSchema === "function") {
         window.Dashboard.refreshSchema();
     }

@@ -4,17 +4,20 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ape-stock</title>
-    <link rel="stylesheet" href="/static/style.css?v=01">
+    <link rel="stylesheet" href="/static/style.css?v=02">
     <link rel="icon" href="/static/favicon.png">
 </head>
 <body>
-<div id="status-bar" style="background:#0d1b2a; color:#7fdbff; padding:6px 16px; font-size:0.85rem; display:flex; justify-content:space-between; align-items:center;">
-    <span id="cache-status">Cache: loading…</span>
-    <span id="ftse-status" style="font-size:1.05rem; color:white;"></span>
-    <span id="countdown"></span>
-</div>
+    <!-- Top Status Bar: cache health, live FTSE index ticker, and auto-refresh countdown -->
+    <div id="status-bar" style="background:#0d1b2a; color:#7fdbff; padding:6px 16px; font-size:0.85rem; display:flex; justify-content:space-between; align-items:center;">
+        <span id="cache-status">Cache: loading…</span>
+        <span id="ftse-status" style="font-size:1.05rem; color:white;"></span>
+        <span id="countdown"></span>
+    </div>
 
+    <!-- Main Two-Column Application Layout -->
     <div class="dashboard">
+        <!-- Collapsible Left Navigation Sidebar -->
         <div class="left-column" id="left-column">
             <div class="toolbar-header">
                 <h2>Tools</h2>
@@ -22,46 +25,65 @@
             </div>
             <button data-tool="dashboard" title="Dashboard">Dashboard</button>
             <button data-tool="8" title="Tool 8">Risers / Fallers</button>
-            <button data-tool="4" title="Tool 4">Technical Analysis</button>
-            <button data-tool="6" title="Tool 6">Fundamentals</button>
+            <button data-tool="4" title="Tool 4 (Spare)">Spare</button>
+            <button data-tool="6" title="Tool 6 (Spare)">Spare</button>
             <button data-tool="12" title="Tool 12">Screeners</button>
             <button data-tool="7" title="Tool 7">Watchlists</button>
             <button data-tool="3" title="Tool 3">Holdings Tracker</button>
             <button data-tool="5" title="Tool 5">Portfolio</button>
 
+            <!-- Utility & Admin Tools -->
             <button data-tool="2" title="Tool 2" style="background:#1e5c3a; margin-top:12px;">Ad-Hoc Scripts</button>
             <button data-tool="11" title="Tool 11" style="background:#1e5c3a;">Grok-It!</button>
             <button data-tool="9" title="Tool 9" style="background:#1e5c3a;">Settings</button>
             <button data-tool="10" title="Tool 10" style="background:#1e5c3a;">Admin</button>
             <button id="exit-btn" style="background:#5c2a2a;">Exit</button>
         </div>
+
+        <!-- Dynamic Active Tool Viewport -->
         <div class="right-column" id="results">
-            <!-- Dashboard content will be injected by dashboard.js -->
+            <!-- Active tool content is rendered dynamically by its module -->
         </div>
     </div>
 
-    <script src="/static/js/core.js?v=01"></script>
-    <script src="/static/js/tool2.js?v=01"></script>
-    <script src="/static/js/tool3.js?v=01"></script>
-    <script src="/static/js/tool4.js?v=01"></script>
-    <script src="/static/js/tool5.js?v=01"></script>
-    <script src="/static/js/tool6.js?v=01"></script>
-    <script src="/static/js/tool7.js?v=01"></script>
-    <script src="/static/js/tool8.js?v=01"></script>
-    <script src="/static/js/tool9.js?v=01"></script>
-    <script src="/static/js/tool10.js?v=01"></script>
-    <script src="/static/js/tool11.js?v=01"></script>
-    <script src="/static/js/tool12.js?v=01"></script>
-    <script src="/static/js/dashboard.js?v=01"></script>
+    <!-- Core Helpers & Active Tool Modules (Tools 4 & 6 retired) -->
+    <script src="/static/js/core.js?v=02"></script>
+    <script src="/static/js/tool2.js?v=02"></script>
+    <script src="/static/js/tool3.js?v=02"></script>
+    <script src="/static/js/tool5.js?v=02"></script>
+    <script src="/static/js/tool7.js?v=02"></script>
+    <script src="/static/js/tool8.js?v=02"></script>
+    <script src="/static/js/tool9.js?v=02"></script>
+    <script src="/static/js/tool10.js?v=02"></script>
+    <script src="/static/js/tool11.js?v=02"></script>
+    <script src="/static/js/tool12.js?v=02"></script>
+    <script src="/static/js/dashboard.js?v=02"></script>
 
     <script>
+        /**
+         * Render a friendly placeholder view for retired/unassigned tool slots.
+         */
+        function showSpareSlot(toolNumber) {
+            const container = document.getElementById("results");
+            if (!container) return;
+            container.innerHTML = `
+                <div class="card" style="max-width:480px; margin:60px auto; padding:28px 24px; text-align:center;">
+                    <h3 style="margin-bottom:10px; font-size:1.2rem;">Tool ${toolNumber} — Spare Slot</h3>
+                    <p style="font-size:1.05rem; color:#e0e1dd; line-height:1.5;">
+                        Free to use if you can think of anything! 🤔
+                    </p>
+                </div>
+            `;
+        }
+
+        // Sidebar tool navigation router
         document.querySelectorAll("[data-tool]").forEach(el => {
             el.addEventListener("click", async e => {
                 e.preventDefault();
                 const id = el.dataset.tool;
                 const previous = window.AppState.currentTool;
 
-                // If we are leaving Tool 2, resume everything
+                // Resume background updates and auto-refresh when leaving Tool 2
                 if (previous === "2" && window.Tool2 && typeof window.Tool2.hide === "function") {
                     await window.Tool2.hide();
                 }
@@ -70,24 +92,19 @@
 
                 if (id === "2" && window.Tool2) window.Tool2.show();
                 else if (id === "3" && window.Tool3) window.Tool3.show();
-                else if (id === "4" && window.Tool4) window.Tool4.show();
+                else if (id === "4" || id === "6") showSpareSlot(id);
                 else if (id === "5" && window.Tool5) window.Tool5.show();
-                else if (id === "6" && window.Tool6) window.Tool6.show();
                 else if (id === "7" && window.Tool7) window.Tool7.show();
                 else if (id === "8" && window.Tool8) window.Tool8.show();
                 else if (id === "9" && window.Tool9) window.Tool9.show();
                 else if (id === "10" && window.Tool10) window.Tool10.show();
                 else if (id === "11" && window.Tool11) window.Tool11.show();
                 else if (id === "12" && window.Tool12) window.Tool12.show();
-                else if (id === "dashboard") {
-                    if (window.Dashboard) window.Dashboard.show();
-                }
-                else {
-                    if (window.Dashboard) window.Dashboard.show();
-                }
+                else if (window.Dashboard) window.Dashboard.show();
             });
         });
 
+        // Clean browser tab exit handler
         document.getElementById("exit-btn").addEventListener("click", () => {
             if (confirm("Close ape-stock?")) {
                 window.close();
@@ -97,7 +114,7 @@
             }
         });
 
-        // Toolbar collapse / expand
+        // Collapsible left sidebar with localStorage persistence
         (function initToolbarToggle() {
             const left = document.getElementById("left-column");
             const toggle = document.getElementById("toolbar-toggle");
@@ -111,21 +128,20 @@
                 if (persist) localStorage.setItem(KEY, collapsed ? "1" : "0");
             }
 
-            const wasCollapsed = localStorage.getItem(KEY) === "1";
-            setCollapsed(wasCollapsed, false);
+            setCollapsed(localStorage.getItem(KEY) === "1", false);
 
             toggle.addEventListener("click", () => {
                 setCollapsed(!left.classList.contains("collapsed"));
             });
         })();
 
-        // Start status polling and auto-refresh
+        // Initialize status bar polling and auto-refresh loop
         updateCacheStatus();
         setInterval(updateCacheStatus, 15000);
         startAutoRefresh();
         window.addEventListener("storage", startAutoRefresh);
 
-        // Show dashboard on load
+        // Load Dashboard as the default landing view
         if (window.Dashboard) window.Dashboard.show();
     </script>
 </body>

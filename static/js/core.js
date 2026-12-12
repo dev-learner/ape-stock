@@ -1,4 +1,7 @@
 // static/js/core.js
+// Shared global state, settings loader, table sorting, sparkline rendering,
+// market-hours detection (UK & US), and auto-refresh orchestration.
+
 window.AppState = {
     selectedRisers: new Set(),
     selectedFallers: new Set(),
@@ -22,6 +25,9 @@ window.AppState = {
 
 window.AppSettings = {};
 
+/**
+ * Fetch persisted application settings from the backend into window.AppSettings.
+ */
 async function loadAppSettings() {
     try {
         const res = await fetch("/settings/get");
@@ -34,6 +40,9 @@ async function loadAppSettings() {
     return window.AppSettings;
 }
 
+/**
+ * Retrieve a setting from in-memory AppSettings, falling back to localStorage or default.
+ */
 function getSetting(key, fallback = null) {
     if (window.AppSettings && window.AppSettings[key] != null) {
         return window.AppSettings[key];
@@ -44,6 +53,9 @@ function getSetting(key, fallback = null) {
 
 loadAppSettings();
 
+/**
+ * Format prices with adaptive decimal precision or integer volumes with thousand separators.
+ */
 function formatNumber(value, type = "price") {
     if (value == null || isNaN(value)) return "";
     const abs = Math.abs(value);
@@ -59,6 +71,9 @@ function formatNumber(value, type = "price") {
     });
 }
 
+/**
+ * Convert a local ticker (e.g. HLMA.L) into a TradingView-compatible exchange symbol.
+ */
 function tradingViewSymbol(symbol, indexKey) {
     if (!symbol) return "";
     if (indexKey === "100" || indexKey === "250" || (indexKey && (indexKey.includes("100") || indexKey.includes("250")))) {
@@ -68,11 +83,17 @@ function tradingViewSymbol(symbol, indexKey) {
     return symbol;
 }
 
+/**
+ * Build an external TradingView chart link for a given symbol.
+ */
 function buildSymbolLink(symbol, indexKey) {
     const tvSym = tradingViewSymbol(symbol, indexKey);
     return `<a href="https://www.tradingview.com/chart/w4mAadQ7/?symbol=${encodeURIComponent(tvSym)}" target="_blank" rel="noopener">${symbol}</a>`;
 }
 
+/**
+ * Bind checkbox selection changes inside a container to a tracking Set.
+ */
 function attachCheckboxListeners(containerId, selectedSet) {
     document.querySelectorAll(`#${containerId} input[type=checkbox]`).forEach(cb => {
         cb.addEventListener("change", () => {
@@ -82,6 +103,9 @@ function attachCheckboxListeners(containerId, selectedSet) {
     });
 }
 
+/**
+ * Enable click-to-sort on table headers with `data-key`, keeping `.details-row` pairs intact.
+ */
 function makeTableSortable(table, options = {}) {
     if (!table) return;
     const getVal = options.getValue || ((cell) => cell.textContent.trim());
@@ -115,36 +139,34 @@ function makeTableSortable(table, options = {}) {
                 if (aEmpty) return 1;
                 if (bEmpty) return -1;
 
-                // Prefer numeric sort only when both values are clean numbers
+                // Prefer numeric comparison when both cell values represent clean numbers
                 const na = parseFloat(String(va).replace(/[^0-9.-]/g, ""));
                 const nb = parseFloat(String(vb).replace(/[^0-9.-]/g, ""));
                 const aNum = !isNaN(na) && String(va).match(/^[\d,.-]+$/);
                 const bNum = !isNaN(nb) && String(vb).match(/^[\d,.-]+$/);
 
                 if (aNum && bNum) return (na - nb) * sortDir;
-                return String(va).localeCompare(String(vb), undefined, {numeric: true, sensitivity: "base"}) * sortDir;
+                return String(va).localeCompare(String(vb), undefined, { numeric: true, sensitivity: "base" }) * sortDir;
             });
 
-            // Keep details rows attached to their main row
+            // Re-append main rows alongside their associated expandable detail rows
             const details = [...tbody.querySelectorAll("tr.details-row")];
             rows.forEach(r => {
-                if (r.classList.contains("details-row")) return; // already handled
+                if (r.classList.contains("details-row")) return;
                 tbody.appendChild(r);
                 const sym = r.dataset.symbol;
                 const det = details.find(d => d.previousElementSibling === r || d.dataset.symbol === sym);
                 if (det) tbody.appendChild(det);
             });
 
-            // Update sort arrows WITHOUT destroying child elements
+            // Update sort direction arrows without removing child input elements inside <th>
             table.querySelectorAll("th[data-key]").forEach(h => {
-                // Remove only the arrow text node, leave any inputs alone
                 [...h.childNodes].forEach(node => {
                     if (node.nodeType === Node.TEXT_NODE) {
                         node.textContent = node.textContent.replace(/ ↑| ↓/, "");
                     }
                 });
             });
-            // Append arrow as a text node
             th.appendChild(document.createTextNode(sortDir === 1 ? " ↑" : " ↓"));
 
             if (options.onSort) options.onSort(key, sortDir);
@@ -152,6 +174,10 @@ function makeTableSortable(table, options = {}) {
     });
 }
 
+/**
+ * Draw a compact sparkline chart on a <canvas> element.
+ * Supports "line", "area", "gradient", "bars", and "winloss" styles.
+ */
 function drawSparkline(canvas, values, style = "line") {
     if (!canvas || !values || values.length < 2) return;
     const ctx = canvas.getContext("2d");
@@ -209,6 +235,9 @@ function drawSparkline(canvas, values, style = "line") {
     }
 }
 
+/**
+ * Briefly highlight a table cell green or red when a live metric changes.
+ */
 function triggerFlash(cell, isPositive) {
     if (!cell) return;
     const color = isPositive ? "#4ade80" : "#f87171";
@@ -225,83 +254,13 @@ function triggerFlash(cell, isPositive) {
     }, 2300);
 }
 
-let refreshTimer = null;
-let countdownInterval = null;
-let secondsLeft = 0;
-let lastFtseCurrent = null;
-let ftseCountdownTimer = null;
+// ==============================================================================
+// Market Hours Helpers (Timezone-Aware for UK LSE & US NYSE/Nasdaq)
+// ==============================================================================
 
-function stopAutoRefresh() {
-    clearInterval(refreshTimer);
-    clearInterval(countdownInterval);
-    refreshTimer = null;
-    countdownInterval = null;
-    const cd = document.getElementById("countdown");
-    if (cd) cd.textContent = "";
-}
-
-function startAutoRefresh() {
-    stopAutoRefresh();
-    const duration = parseInt(getSetting("updateDuration", "0"), 10);
-    if (duration <= 0) return;
-    secondsLeft = duration;
-    document.getElementById("countdown").textContent = `Next refresh: ${secondsLeft}s`;
-    countdownInterval = setInterval(() => {
-        secondsLeft--;
-        if (secondsLeft <= 0) secondsLeft = duration;
-        document.getElementById("countdown").textContent = `Next refresh: ${secondsLeft}s`;
-    }, 1000);
-    refreshTimer = setInterval(() => {
-        if (typeof window.refreshVisible === "function") window.refreshVisible();
-    }, duration * 1000);
-}
-
-function nextOpenDescription(nowIso) {
-    if (!nowIso) return null;
-    const ukNow = new Date(nowIso);
-    const day = ukNow.getDay();
-    const openToday = new Date(ukNow);
-    openToday.setHours(8, 0, 0, 0);
-    const closeToday = new Date(ukNow);
-    closeToday.setHours(16, 30, 0, 0);
-
-    let target = new Date(openToday);
-    let label = "";
-
-    if (day === 0) {                       // Sunday
-        label = "Opens [tomorrow in]:";
-        target.setDate(target.getDate() + 1);
-    } else if (day === 6) {                // Saturday
-        label = "Opens [on Monday in]:";
-        target.setDate(target.getDate() + 2);
-    } else if (ukNow >= closeToday) {      // after close
-        label = "Opens [tomorrow in]:";
-        target.setDate(target.getDate() + 1);
-        if (target.getDay() === 6) {
-            label = "Opens [on Monday in]:";
-            target.setDate(target.getDate() + 2);
-        } else if (target.getDay() === 0) {
-            label = "Opens [on Monday in]:";
-            target.setDate(target.getDate() + 1);
-        }
-    } else if (ukNow < openToday) {        // before open
-        label = "Opens [today in]:";
-    } else {
-        return null;                       // market is open
-    }
-
-    // Safety: if target is already past, push to next weekday open
-    if (target <= ukNow) {
-        target.setDate(target.getDate() + 1);
-        while (target.getDay() === 0 || target.getDay() === 6) {
-            target.setDate(target.getDate() + 1);
-        }
-        label = "Opens [next in]:";
-    }
-
-    return { label, target };
-}
-
+/**
+ * Extract weekday (0=Sun..6=Sat) and minutes-since-midnight in a target IANA timezone.
+ */
 function getZonedParts(date = new Date(), timeZone = "Europe/London") {
     const fmt = new Intl.DateTimeFormat("en-GB", {
         timeZone,
@@ -321,6 +280,10 @@ function getZonedParts(date = new Date(), timeZone = "Europe/London") {
     return { day, minutes };
 }
 
+/**
+ * Return true if regular weekday trading hours are active for "UK" (08:00-16:30 London)
+ * or "US" (09:30-16:00 New York).
+ */
 function isMarketOpen(market = "UK", now = new Date()) {
     const m = String(market || "UK").toUpperCase();
     if (m === "US") {
@@ -331,17 +294,114 @@ function isMarketOpen(market = "UK", now = new Date()) {
     return day >= 1 && day <= 5 && minutes >= (8 * 60) && minutes < (16 * 60 + 30);
 }
 
+/**
+ * Return true if either the UK or US equity market is currently in session.
+ */
 function isAnyTrackedMarketOpen(now = new Date()) {
     return isMarketOpen("UK", now) || isMarketOpen("US", now);
 }
 
+/**
+ * Infer whether a ticker trades on UK (.L / .IL) or US exchanges.
+ */
 function getSymbolMarket(symbol = "") {
     const s = String(symbol || "").toUpperCase();
     if (s.endsWith(".L") || s.endsWith(".IL")) return "UK";
     return "US";
 }
 
+// ==============================================================================
+// Auto-Refresh Timer & Top Status Bar Polling
+// ==============================================================================
 
+let refreshTimer = null;
+let countdownInterval = null;
+let secondsLeft = 0;
+let lastFtseCurrent = null;
+let ftseCountdownTimer = null;
+
+/**
+ * Stop the active view auto-refresh timer and clear the countdown label.
+ */
+function stopAutoRefresh() {
+    clearInterval(refreshTimer);
+    clearInterval(countdownInterval);
+    refreshTimer = null;
+    countdownInterval = null;
+    const cd = document.getElementById("countdown");
+    if (cd) cd.textContent = "";
+}
+
+/**
+ * Start the periodic view auto-refresh cycle based on `updateDuration` setting.
+ */
+function startAutoRefresh() {
+    stopAutoRefresh();
+    const duration = parseInt(getSetting("updateDuration", "0"), 10);
+    if (duration <= 0) return;
+    secondsLeft = duration;
+    document.getElementById("countdown").textContent = `Next refresh: ${secondsLeft}s`;
+    countdownInterval = setInterval(() => {
+        secondsLeft--;
+        if (secondsLeft <= 0) secondsLeft = duration;
+        document.getElementById("countdown").textContent = `Next refresh: ${secondsLeft}s`;
+    }, 1000);
+    refreshTimer = setInterval(() => {
+        if (typeof window.refreshVisible === "function") window.refreshVisible();
+    }, duration * 1000);
+}
+
+/**
+ * Compute the next LSE weekday opening timestamp and label when FTSE is closed.
+ */
+function nextOpenDescription(nowIso) {
+    if (!nowIso) return null;
+    const ukNow = new Date(nowIso);
+    const day = ukNow.getDay();
+    const openToday = new Date(ukNow);
+    openToday.setHours(8, 0, 0, 0);
+    const closeToday = new Date(ukNow);
+    closeToday.setHours(16, 30, 0, 0);
+
+    let target = new Date(openToday);
+    let label = "";
+
+    if (day === 0) {
+        label = "Opens [tomorrow in]:";
+        target.setDate(target.getDate() + 1);
+    } else if (day === 6) {
+        label = "Opens [on Monday in]:";
+        target.setDate(target.getDate() + 2);
+    } else if (ukNow >= closeToday) {
+        label = "Opens [tomorrow in]:";
+        target.setDate(target.getDate() + 1);
+        if (target.getDay() === 6) {
+            label = "Opens [on Monday in]:";
+            target.setDate(target.getDate() + 2);
+        } else if (target.getDay() === 0) {
+            label = "Opens [on Monday in]:";
+            target.setDate(target.getDate() + 1);
+        }
+    } else if (ukNow < openToday) {
+        label = "Opens [today in]:";
+    } else {
+        return null;
+    }
+
+    if (target <= ukNow) {
+        target.setDate(target.getDate() + 1);
+        while (target.getDay() === 0 || target.getDay() === 6) {
+            target.setDate(target.getDate() + 1);
+        }
+        label = "Opens [next in]:";
+    }
+
+    return { label, target };
+}
+
+/**
+ * Update the live HH:MM:SS countdown to the next FTSE open.
+ */
 function startFtseCountdown(target, labelEl) {
     if (ftseCountdownTimer) clearInterval(ftseCountdownTimer);
     function tick() {
@@ -354,12 +414,15 @@ function startFtseCountdown(target, labelEl) {
         const h = Math.floor(diff / 3600000);
         const m = Math.floor((diff % 3600000) / 60000);
         const s = Math.floor((diff % 60000) / 1000);
-        labelEl.textContent = `${String(h).padStart(2,"0")}:${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}`;
+        labelEl.textContent = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
     }
     tick();
     ftseCountdownTimer = setInterval(tick, 1000);
 }
 
+/**
+ * Poll `/status` and update the top status bar with cache stats and FTSE price/countdown.
+ */
 async function updateCacheStatus() {
     try {
         const res = await fetch("/status");
@@ -405,10 +468,6 @@ async function updateCacheStatus() {
             if (ftseCountdownTimer) clearInterval(ftseCountdownTimer);
         } else {
             const info = nextOpenDescription(ftse.server_time);
-            const prevCls = ftse.previous_was_up === true ? "positive" :
-                            ftse.previous_was_up === false ? "negative" : "";
-            const prevText = ftse.previous != null ? formatNumber(ftse.previous, "price") : "—";
-
             el.innerHTML = `
                 FTSE Previous: <span class="${prevCls}">${prevText}</span>
                 &nbsp;&nbsp;FTSE Current: Closed
@@ -423,8 +482,11 @@ async function updateCacheStatus() {
     } catch (e) {}
 }
 
+/**
+ * Refresh whichever active tool view supports live background polling.
+ */
 window.refreshVisible = async function () {
-    // ---------- Tool 8 ----------
+    // Tool 8: Risers / Fallers
     if (document.getElementById("risers-table") && window.Tool8 && window.AppState.currentTool === "8") {
         const body = {
             risers_index: window.AppState.currentRisersIndex || "ALL",
@@ -442,29 +504,24 @@ window.refreshVisible = async function () {
         }
     }
 
-    // ---------- Tool 4 ----------
-    if (window.AppState.currentTool === "4" && window.Tool4?.refreshPrices) {
-        Tool4.refreshPrices();
-    }
-
-    // ---------- Tool 5 ----------
+    // Tool 5: Portfolio
     if (window.AppState.currentTool === "5" && window.Tool5?.refreshPrices) {
         Tool5.refreshPrices();
     }
 
-    // ---------- Tool 7 ----------
+    // Tool 7: Watchlists (step-refresh 1 item when UK or US market is open)
     if (window.AppState.currentTool === "7" && window.Tool7?.refreshPrices) {
         if (isAnyTrackedMarketOpen()) {
-            Tool7.refreshPrices();
+            Tool7.refreshPrices({ requireOpenMarket: true });
         } else if (typeof Tool7.setStatus === "function") {
             Tool7.setStatus("Auto-refresh paused (UK & US markets closed)");
         }
     }
-
 };
 
-// Re-apply a saved sort only if the visual order has actually changed.
-// Avoids unnecessary DOM moves (and therefore flicker) on price ticks.
+/**
+ * Re-apply an active table sort only if row ordering actually changed (prevents flicker).
+ */
 function reapplySortIfChanged(table, key, dir) {
     if (!table || !key) return;
     const th = table.querySelector(`th[data-key="${key}"]`);
@@ -486,7 +543,6 @@ function reapplySortIfChanged(table, key, dir) {
         return String(va).localeCompare(String(vb)) * dir;
     });
 
-    // Already in the correct order?
     let same = true;
     for (let i = 0; i < rows.length; i++) {
         if (rows[i] !== sorted[i]) {
@@ -496,10 +552,8 @@ function reapplySortIfChanged(table, key, dir) {
     }
     if (same) return;
 
-    // Order changed — move rows
     sorted.forEach(r => tbody.appendChild(r));
 
-    // Update sort indicator
     table.querySelectorAll("th[data-key]").forEach(h => {
         [...h.childNodes].forEach(node => {
             if (node.nodeType === Node.TEXT_NODE) {
@@ -510,6 +564,7 @@ function reapplySortIfChanged(table, key, dir) {
     th.appendChild(document.createTextNode(dir === 1 ? " ↑" : " ↓"));
 }
 
+// Export shared utilities onto window
 window.formatNumber = formatNumber;
 window.tradingViewSymbol = tradingViewSymbol;
 window.buildSymbolLink = buildSymbolLink;
@@ -517,12 +572,13 @@ window.attachCheckboxListeners = attachCheckboxListeners;
 window.makeTableSortable = makeTableSortable;
 window.drawSparkline = drawSparkline;
 window.triggerFlash = triggerFlash;
+window.getZonedParts = getZonedParts;
+window.isMarketOpen = isMarketOpen;
+window.isAnyTrackedMarketOpen = isAnyTrackedMarketOpen;
+window.getSymbolMarket = getSymbolMarket;
 window.startAutoRefresh = startAutoRefresh;
 window.stopAutoRefresh = stopAutoRefresh;
 window.updateCacheStatus = updateCacheStatus;
 window.reapplySortIfChanged = reapplySortIfChanged;
-window.makeTableSortable = makeTableSortable;
 window.loadAppSettings = loadAppSettings;
 window.getSetting = getSetting;
-
-

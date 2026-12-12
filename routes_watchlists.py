@@ -15,26 +15,26 @@ watchlists_bp = Blueprint("watchlists", __name__)
 # BHSAR SIGNAL RULES (02b + 50MA Proximity Guardrails — Subject to Change)
 # ==============================================================================
 # Core entry & add thresholds
-BHSAR_BUY_SCORE_MIN = 70.0           # Min score to trigger BUY when flat
-BHSAR_ACC_SCORE_MIN = 75.0           # Min score to trigger ACCUMULATE when in position
-BHSAR_ACC_MIN_GAIN_PCT = 5.0         # Min open P&L % required to ACCUMULATE
-BHSAR_STOP_LOSS_PCT = -12.0          # Hard stop-loss exit on open position (%)
-BHSAR_MAX_ADDS = 1                   # Max pyramid/add-on buys per position
-BHSAR_ADD_COOLDOWN_DAYS = 14         # Min days between buys before another add
+BHSAR_BUY_SCORE_MIN = 70.0           # Min score to trigger BUY when flat - was 70.0
+BHSAR_ACC_SCORE_MIN = 75.0           # Min score to trigger ACCUMULATE when in position - was 75.0
+BHSAR_ACC_MIN_GAIN_PCT = 5.0         # Min open P&L % required to ACCUMULATE - was 5.0
+BHSAR_STOP_LOSS_PCT = -12.0          # Hard stop-loss exit on open position (%) - was -12.0
+BHSAR_MAX_ADDS = 5                   # Max pyramid/add-on buys per position - was 1
+BHSAR_ADD_COOLDOWN_DAYS = 7          # Min days between buys before another add - was 14
 
 # 50MA proximity & extension rules (avoids chasing over-extended spikes like #1)
-BHSAR_50MA_SWEET_SPOT_MAX_PCT = 6.0  # Up to +6% above 50MA: full proximity credit
-BHSAR_50MA_MAX_ABOVE_PCT = 10.0     # Hard ceiling: block BUY/ACCUMULATE above +10%
-BHSAR_50MA_EXT_PENALTY_MAX = 15.0   # Max score points shaved between sweet spot & ceiling
+BHSAR_50MA_SWEET_SPOT_MAX_PCT = 6.0  # Up to +6% above 50MA: full proximity credit - was 6.0
+BHSAR_50MA_MAX_ABOVE_PCT = 10.0     # Hard ceiling: block BUY/ACCUMULATE above +10% - was 10.0
+BHSAR_50MA_EXT_PENALTY_MAX = 15.0   # Max score points shaved between sweet spot & ceiling - was 15.0
 
 # Below-50MA dip rules (allows controlled pullbacks down to -2% with strict trend checks)
-BHSAR_50MA_MIN_BELOW_PCT = -2.0     # Hard floor: block BUY/ACCUMULATE below -2% of 50MA
-BHSAR_DIP_MIN_200MA_PCT = 5.0        # Must sit at least +5% above 200MA when below 50MA
-BHSAR_DIP_MIN_DAY_PCT = -2.5         # Block dip entry/add if red day drops worse than -2.5%
+BHSAR_50MA_MIN_BELOW_PCT = -2.0     # Hard floor: block BUY/ACCUMULATE below -2% of 50MA - was -2.0
+BHSAR_DIP_MIN_200MA_PCT = 5.0        # Must sit at least +5% above 200MA when below 50MA - was 5.0
+BHSAR_DIP_MIN_DAY_PCT = -2.5         # Block dip entry/add if red day drops worse than -2.5% - was -2.5
 
 # Optional red-candle exit (disabled in 02b baseline)
-BHSAR_ENABLE_RED_CANDLE_EXIT = False
-BHSAR_RED_CANDLE_DROP_PCT = -3.0
+BHSAR_ENABLE_RED_CANDLE_EXIT = False # - was False
+BHSAR_RED_CANDLE_DROP_PCT = -3.0 # - was 3.0
 
 
 def _compute_bhsar_score(tech: dict, day_change_pct: float | None = None) -> float:
